@@ -297,6 +297,14 @@ int install_self(void)
     ssize_t n = readlink("/proc/self/exe", src, sizeof src - 1);
     if (n <= 0) { fprintf(stderr, "spidereko: cannot find my own program file\n"); return 1; }
     src[n] = 0;
+    /* Running from inside a portable AppImage: the program file in /proc/self/exe lives in the temporary
+     * mount and cannot work alone (its libraries are in the image), so install the AppImage file itself. */
+    const char *img = getenv("APPIMAGE"), *appdir = getenv("APPDIR");
+    if (img && *img && appdir && *appdir) {
+        size_t al = strlen(appdir);
+        char real[PATH_MAX];
+        if (!strncmp(src, appdir, al) && src[al] == '/' && realpath(img, real)) snprintf(src, sizeof src, "%s", real);
+    }
     if (!realpath(p.bin, dst) || strcmp(src, dst)) {
         if (copy_program(src, p.bin)) {
             fprintf(stderr, "spidereko: cannot write %s: %s\n", p.bin, strerror(errno));

@@ -47,6 +47,23 @@ other one later simply replaces it, and your settings stay.
 
 ---
 
+## Ready-made files (no build needed)
+
+Every release on the **Releases** page has four files - **pick one**:
+
+| File | |
+|---|---|
+| `spidereko-c-<version>-x86_64.AppImage` | C version, **portable**: make it executable and double-click, nothing to install |
+| `spidereko-python-<version>-x86_64.AppImage` | Python version, **portable** (Python and Qt are inside) |
+| `spidereko_<version>_amd64.deb` | C version, installer: `sudo apt install ./spidereko_<version>_amd64.deb` |
+| `spidereko-python_<version>_all.deb` | Python version, installer (uses the system `python3-pyqt6`) |
+
+To double-click an AppImage: right-click -> Properties -> Permissions -> *Allow executing file as program* (or `chmod +x file`).
+An AppImage can also install itself: `./spidereko-...AppImage -install` (menu entry + `~/.local/bin`), `-uninstall` removes it.
+The two `.deb` packages replace each other. Building from source (below) still works exactly as before.
+
+---
+
 ## Install
 
 First get the code:

@@ -46,6 +46,23 @@
 
 ---
 
+## তৈরি ফাইল (কিছু বিল্ড করতে হয় না)
+
+প্রতিটি রিলিজের **Releases** পাতায় চারটা ফাইল আছে - **একটা বেছে নাও**:
+
+| ফাইল | |
+|---|---|
+| `spidereko-c-<version>-x86_64.AppImage` | C সংস্করণ, **পোর্টেবল**: এক্সিকিউটেবল করে ডাবল ক্লিক করলেই চলে, ইনস্টল লাগে না |
+| `spidereko-python-<version>-x86_64.AppImage` | Python সংস্করণ, **পোর্টেবল** (Python আর Qt ভেতরেই আছে) |
+| `spidereko_<version>_amd64.deb` | C সংস্করণ, ইনস্টলার: `sudo apt install ./spidereko_<version>_amd64.deb` |
+| `spidereko-python_<version>_all.deb` | Python সংস্করণ, ইনস্টলার (সিস্টেমের `python3-pyqt6` ব্যবহার করে) |
+
+AppImage ডাবল ক্লিকে চালাতে: ফাইলে রাইট-ক্লিক -> Properties -> Permissions -> *Allow executing file as program* (বা `chmod +x ফাইল`)।
+AppImage নিজেকে ইনস্টলও করতে পারে: `./spidereko-...AppImage -install` (মেনু এন্ট্রি + `~/.local/bin`), `-uninstall` দিলে সরে যায়।
+দুই `.deb` একটা আরেকটাকে সরিয়ে বসে। নিচের সোর্স থেকে বিল্ড করার নিয়ম আগের মতোই কাজ করে।
+
+---
+
 ## ইনস্টল
 
 আগে কোড নামাও:

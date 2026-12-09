@@ -70,6 +70,9 @@ def find_instances():
                 argv = fh.read().decode(errors="ignore").split("\0")
         except OSError:
             continue
+        if argv and os.path.basename(argv[0]) == APP_NAME:      # the portable (AppImage) build, or the C program
+            pids.append(int(entry))
+            continue
         if not argv or "python" not in os.path.basename(argv[0]):
             continue
         # the script is the first argument that is not an interpreter option (-u, -B, ...)
@@ -361,12 +364,21 @@ def _refresh_caches(paths):
             subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
+def _self_path():
+    """The file -install copies: this script - or, inside the portable AppImage, the AppImage file itself."""
+    image, appdir = os.environ.get("APPIMAGE"), os.environ.get("APPDIR")
+    if getattr(sys, "frozen", False) and image and appdir and os.path.isfile(image):
+        if os.path.realpath(sys.executable).startswith(os.path.realpath(appdir) + os.sep):
+            return os.path.realpath(image)
+    return os.path.realpath(__file__)
+
+
 def install_self():
     paths = _install_paths()
     for path in paths.values():
         os.makedirs(os.path.dirname(path), exist_ok=True)
 
-    src = os.path.realpath(__file__)
+    src = _self_path()
     if src != os.path.realpath(paths["bin"]):
         shutil.copyfile(src, paths["bin"])
     os.chmod(paths["bin"], 0o755)
@@ -1017,7 +1029,7 @@ def run_gui(conf, show_settings=False):
         print("spidereko: warning - " + WAYLAND_WARNING, file=sys.stderr)
     os.environ.setdefault("QT_QPA_PLATFORM", "xcb")
 
-    from PyQt6.QtCore import QElapsedTimer, QPoint, QProcess, Qt, QTimer
+    from PyQt6.QtCore import QElapsedTimer, QPoint, QProcess, QProcessEnvironment, Qt, QTimer
     from PyQt6.QtGui import QAction, QColor, QCursor, QGuiApplication, QPainter
     from PyQt6.QtWidgets import QApplication, QMenu, QSystemTrayIcon, QWidget
 
@@ -1102,6 +1114,13 @@ def run_gui(conf, show_settings=False):
                 want = False
             if want and self.focus_proc is None:
                 self.focus_proc = QProcess(self)
+                if getattr(sys, "frozen", False):   # portable build: xdotool must not load our bundled libraries
+                    env = QProcessEnvironment.systemEnvironment()
+                    if env.contains("LD_LIBRARY_PATH_ORIG"):
+                        env.insert("LD_LIBRARY_PATH", env.value("LD_LIBRARY_PATH_ORIG"))
+                    else:
+                        env.remove("LD_LIBRARY_PATH")
+                    self.focus_proc.setProcessEnvironment(env)
                 self.focus_proc.finished.connect(self._focus_done)
                 self.focus_timer = QTimer(self)
                 self.focus_timer.timeout.connect(self._focus_poll)
