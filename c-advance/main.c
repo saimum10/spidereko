@@ -41,7 +41,7 @@ static const char *USAGE =
     "  -websize N               ADVANCE: scale of the web itself, 0.3..8, independent of -size (default %g)\n"
     "  -webtextsize N           ADVANCE: scale of the web text letters, 0.3..8, independent of -size (default %g)\n"
     "  -webspeed N              ADVANCE: how fast the spider weaves its web, 0.2..5 (1 = normal, 2 = twice as fast) (default %g)\n"
-    "  -webthick N              ADVANCE: thickness of the web thread, 0.3..4 (1 = normal, 0.5 = thinner, 2 = thicker) (default %g)\n"
+    "  -webthick N              ADVANCE: thickness of the web thread, 0.05..4 (1 = thick, 0.3 = thin, 0.1 = very thin, 2 = thicker) (default %g)\n"
     "  -webdew N                ADVANCE: dew drops sparkling on the web, 0..100 (0 = none) (default %g)\n"
     "  -shadow / -noshadow      soft shadow under the spider (default off)\n"
     "  -hidefs / -nohidefs      hide the spider while a full-screen window (video, game) is in front (default on)\n"

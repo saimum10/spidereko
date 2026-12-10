@@ -223,6 +223,18 @@ static void build_orb(Web *w, cplx o, double u)
     waddz(w, o, 0);
 }
 
+/* cairo / Pango leave a lone MOVE_TO at the very end of a layout path (the current point they restore: the layout's
+ * origin, at the top-left of the text). It is not part of any letter. If it were walked, the spider would spin a
+ * guide thread to an empty spot - and, being the point nearest to the top-left corner, it was where the LEFT hanging
+ * thread used to be fastened: in the air above the first letter instead of on it. So it is skipped everywhere. */
+static int path_lone_move(const cairo_path_t *p, int i)
+{
+    const cairo_path_data_t *d = &p->data[i];
+    if (d->header.type != CAIRO_PATH_MOVE_TO) return 0;
+    int nx = i + d->header.length;
+    return nx >= p->num_data || p->data[nx].header.type == CAIRO_PATH_MOVE_TO;
+}
+
 /* The text as thread: letter outlines. Returns 0 when nothing could be drawn (empty text, no glyphs). */
 static int build_text(Web *w, cplx o, double su, double tu, const char *text, double max_w, double max_h, int below)
 {
@@ -253,6 +265,16 @@ static int build_text(Web *w, cplx o, double su, double tu, const char *text, do
     pango_layout_context_changed(lay);
     cairo_move_to(cr, 0, -(double)pango_layout_get_baseline(lay) / PANGO_SCALE);   /* baseline at y = 0 */
     pango_cairo_layout_path(cr, lay);
+    double fl_y0 = 0, fl_y1 = 0;                     /* the band of the FIRST line (path units: baseline of line 1 at y = 0) */
+    {
+        PangoLayoutIter *it = pango_layout_get_iter(lay);
+        PangoRectangle ink;
+        pango_layout_iter_get_line_extents(it, &ink, NULL);
+        pango_layout_iter_free(it);
+        double bl = (double)pango_layout_get_baseline(lay) / PANGO_SCALE;
+        fl_y0 = (double)ink.y / PANGO_SCALE - bl;
+        fl_y1 = (double)(ink.y + ink.height) / PANGO_SCALE - bl;
+    }
     g_object_unref(lay);
     double ex0, ey0, ex1, ey1;
     cairo_path_extents(cr, &ex0, &ey0, &ex1, &ey1);
@@ -275,13 +297,37 @@ static int build_text(Web *w, cplx o, double su, double tu, const char *text, do
      * the top-left and top-right corners, lead up and a little outwards, and are fastened there (a small ring at the
      * end, like the anchor threads of the orb web). The spider spins each one while it walks along the outline. */
     int hang_at[2] = {-1, -1}, np = 0;
-    double hang_d[2] = {1e300, 1e300}, hang_cx[2] = {ex0, ex1};
+    double hang_d[2] = {1e300, 1e300}, hang_cx[2] = {ex0, ex1}, hang_cy[2] = {ey0, ey0};
+    /* LEFT thread: it must be fastened to the FIRST letter. So only the points of the first line that lie in the
+     * first letter's stretch (the first LEFT_WIN units from the left edge of that line, letters are laid out at size
+     * 100) are candidates, and the thread goes to the top-left of them. (The old rule - nearest to the top-left corner
+     * of the whole text - could land on a taller letter further on, or on the stray point above.) */
+    const double LEFT_WIN = 45.0;
+    double lx0 = 1e300, ltop = 1e300;
+    for (int pass = 0; pass < 2; pass++) {
+        for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+            cairo_path_data_t *d = &path->data[i];
+            if (d->header.type != CAIRO_PATH_MOVE_TO && d->header.type != CAIRO_PATH_LINE_TO) continue;
+            if (path_lone_move(path, i)) continue;
+            double px = d[1].point.x, py = d[1].point.y;
+            if (py < fl_y0 - 1.0 || py > fl_y1 + 1.0) continue;
+            if (pass == 0 && px < lx0) lx0 = px;
+            if (pass == 1 && px <= lx0 + LEFT_WIN && py < ltop) ltop = py;
+        }
+        if (pass == 0 && lx0 > 1e299) break;         /* no point in the first line (cannot happen): keep the old rule */
+    }
+    if (ltop < 1e299) { hang_cx[0] = lx0; hang_cy[0] = ltop; }
     for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
         cairo_path_data_t *d = &path->data[i];
         if (d->header.type != CAIRO_PATH_MOVE_TO && d->header.type != CAIRO_PATH_LINE_TO) continue;
+        if (path_lone_move(path, i)) continue;
         for (int c = 0; c < 2; c++) {
-            double dx = d[1].point.x - hang_cx[c], dy = d[1].point.y - ey0, dd = dx * dx + dy * dy;
-            if (dd < hang_d[c]) { hang_d[c] = dd; hang_at[c] = np; }
+            double px = d[1].point.x, py = d[1].point.y;
+            if (c == 0 && ltop < 1e299 && (px > lx0 + LEFT_WIN || py < fl_y0 - 1.0 || py > fl_y1 + 1.0)) { /* not on the first letter */ }
+            else {
+                double dx = px - hang_cx[c], dy = py - hang_cy[c], dd = dx * dx + dy * dy;
+                if (dd < hang_d[c]) { hang_d[c] = dd; hang_at[c] = np; }
+            }
         }
         np++;
     }
@@ -295,6 +341,7 @@ static int build_text(Web *w, cplx o, double su, double tu, const char *text, do
         switch (d->header.type) {
         case CAIRO_PATH_MOVE_TO:
         case CAIRO_PATH_LINE_TO: {
+            if (path_lone_move(path, i)) break;      /* not a letter point (see path_lone_move) */
             double px = d[1].point.x * s + tx, py = d[1].point.y * s + ty;
             if (d->header.type == CAIRO_PATH_MOVE_TO) {
                 fx = px;
@@ -487,7 +534,8 @@ static void paint_text_web(cairo_t *cr, const Web *w, double d, double ox, doubl
 {
     if (!w || w->n < 2 || !w->cum) return;
     double u = w->u;
-    double wt = fmax(0.5, fmax(1.0, 0.17 * u) * thick);   /* thick: the thickness slider (1 = normal) */
+    double wt = fmax(0.12, fmax(1.0, 0.17 * u) * thick);  /* thick: the thickness slider (1 = normal); no hidden minimum, so thin really is thin */
+    double rim = 1.6 * fmin(1.0, thick);             /* the dark edge gets thinner together with the thread */
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     double ring = fmax(1.2, 0.3 * u * sqrt(thick));  /* the little ring at the fastened end of a hanging thread */
@@ -517,9 +565,9 @@ static void paint_text_web(cairo_t *cr, const Web *w, double d, double ox, doubl
             }
         }
         if (!any) continue;
-        if (pass == 0) { cairo_set_source_rgba(cr, pal->fg.r, pal->fg.g, pal->fg.b, 0.55 * alpha); cairo_set_line_width(cr, wt + 1.6); }
+        if (pass == 0) { cairo_set_source_rgba(cr, pal->fg.r, pal->fg.g, pal->fg.b, 0.55 * alpha); cairo_set_line_width(cr, wt + rim); }
         else if (pass == 1) { cairo_set_source_rgba(cr, pal->bg.r, pal->bg.g, pal->bg.b, 0.95 * alpha); cairo_set_line_width(cr, wt); }
-        else { cairo_set_source_rgba(cr, pal->bg.r, pal->bg.g, pal->bg.b, 0.35 * alpha); cairo_set_line_width(cr, fmax(1.0, wt * 0.8)); }
+        else { cairo_set_source_rgba(cr, pal->bg.r, pal->bg.g, pal->bg.b, 0.35 * alpha); cairo_set_line_width(cr, fmax(0.3, wt * 0.8)); }
         cairo_stroke(cr);
     }
 }
@@ -537,7 +585,8 @@ static void paint_orb_web(cairo_t *cr, const Web *w, double d, double ox, double
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     for (int group = 0; group < 2; group++) {        /* 0 = the frame, 1 = the spiral and the hub; the spiral goes on top */
-        double width = fmax(0.5, (group == 0 ? fmax(1.0, 0.16 * u) : fmax(0.9, 0.13 * u)) * thick);   /* thick: the thickness slider */
+        double width = fmax(0.12, (group == 0 ? fmax(1.0, 0.16 * u) : fmax(0.9, 0.13 * u)) * thick);   /* thick: the thickness slider */
+        double rim = 1.6 * fmin(1.0, thick);         /* the dark edge gets thinner together with the thread */
         double a = (group == 0 ? 0.95 : 0.90) * alpha;
         double lx = 0, ly = 0, ring = fmax(1.2, 0.3 * u * sqrt(thick));
         int any = 0, have = 0;
@@ -564,7 +613,7 @@ static void paint_orb_web(cairo_t *cr, const Web *w, double d, double ox, double
         }
         if (!any) continue;
         cairo_set_source_rgba(cr, 0, 0, 0, 0.26 * a);
-        cairo_set_line_width(cr, width + 1.6);
+        cairo_set_line_width(cr, width + rim);
         cairo_stroke_preserve(cr);
         cairo_set_source_rgba(cr, pal->bg.r, pal->bg.g, pal->bg.b, pal->bg.a * a);
         cairo_set_line_width(cr, width);
@@ -590,7 +639,7 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
                       double thick, int dew)
 {
     if (dew <= 0 || !w->dcum || w->dtot <= 0 || w->n < 2) return;
-    double base = fmax(1.5, 0.4 * w->u) * (0.8 + 0.2 * thick);
+    double base = fmax(0.3, 0.08 * w->u) * (0.8 + 0.2 * fmin(thick, 2.0));   /* tiny drops: one fifth of the old radius */
     for (int k = 0; k < dew; k++) {
         double s = fmod(0.37 + k * 0.6180339887498949, 1.0) * w->dtot;
         int lo = 1, hi = w->n - 1;
@@ -605,7 +654,8 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
         double x = w->pt[lo - 1].x + (w->pt[lo].x - w->pt[lo - 1].x) * f - ox;
         double y = w->pt[lo - 1].y + (w->pt[lo].y - w->pt[lo - 1].y) * f - oy;
         double r = base * (0.65 + 0.7 * hash01((unsigned)k, 2));
-        double tw = sway > 0.001 ? 0.5 + 0.5 * sin(t * (1.5 + 2.5 * hash01((unsigned)k, 3)) + 6.2832 * hash01((unsigned)k, 4)) : 0.6;
+        /* the twinkle is slow (one slow swell every 5..12 s) and shallow; only a few drops ever flash a star */
+        double tw = sway > 0.001 ? 0.5 + 0.5 * sin(t * (0.5 + 0.7 * hash01((unsigned)k, 3)) + 6.2832 * hash01((unsigned)k, 4)) : 0.6;
 
         cairo_pattern_t *g = cairo_pattern_create_radial(x - 0.3 * r, y - 0.35 * r, 0.1 * r, x, y, r);
         cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 1.0, 1.0, 0.85 * alpha);
@@ -617,18 +667,18 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
         cairo_fill_preserve(cr);
         cairo_pattern_destroy(g);
         cairo_set_source_rgba(cr, 0.12, 0.20, 0.35, 0.5 * alpha);
-        cairo_set_line_width(cr, fmax(0.6, 0.14 * r));
+        cairo_set_line_width(cr, fmax(0.08, 0.14 * r));
         cairo_stroke(cr);
 
         double hx = x - 0.32 * r, hy = y - 0.36 * r;                     /* the highlight: it twinkles */
-        cairo_set_source_rgba(cr, 1, 1, 1, (0.45 + 0.55 * tw) * alpha);
+        cairo_set_source_rgba(cr, 1, 1, 1, (0.65 + 0.35 * tw) * alpha);
         cairo_new_path(cr);
         cairo_arc(cr, hx, hy, 0.26 * r, 0, 2 * M_PI);
         cairo_fill(cr);
-        if (sway > 0.001 && tw > 0.93) {                                 /* ... and now and then a little star */
-            double l = r * (1.0 + 1.4 * (tw - 0.93) / 0.07);
-            cairo_set_source_rgba(cr, 1, 1, 1, 0.85 * alpha);
-            cairo_set_line_width(cr, 0.8);
+        if (sway > 0.001 && tw > 0.995 && hash01((unsigned)k, 5) < 0.25) { /* ... and, rarely, a small star */
+            double l = r * (0.9 + 0.9 * (tw - 0.995) / 0.005);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.6 * alpha);
+            cairo_set_line_width(cr, 0.35);
             cairo_move_to(cr, hx - l, hy); cairo_line_to(cr, hx + l, hy);
             cairo_move_to(cr, hx, hy - l); cairo_line_to(cr, hx, hy + l);
             cairo_stroke(cr);
@@ -636,10 +686,12 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
     }
 }
 
+#define DEW_PER_STEP 3       /* each step of the "Dew drops" slider adds this many (now smaller) drops */
+
 void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha,
                double t, double sway, double thick, int dew)
 {
-    if (!(thick >= 0.3 && thick <= 4.0)) thick = 1.0;
+    if (!(thick >= 0.05 && thick <= 4.0)) thick = 0.3;
     if (!w || w->n < 2 || !w->cum) return;
     Web moved;
     if (sway > 0.001 && w->sw && w->swa > 0) {       /* the wind: paint a swayed copy of the path (cum[] stays valid) */
@@ -650,5 +702,5 @@ void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const 
     }
     if (w->text) paint_text_web(cr, w, d, ox, oy, pal, alpha, thick);
     else paint_orb_web(cr, w, d, ox, oy, pal, alpha, thick);
-    paint_dew(cr, w, d, ox, oy, alpha, t, sway, thick, dew);
+    paint_dew(cr, w, d, ox, oy, alpha, t, sway, thick, dew * DEW_PER_STEP);
 }

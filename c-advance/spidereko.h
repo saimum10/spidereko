@@ -35,7 +35,7 @@ typedef struct {
     int sway;                        /* ADVANCE: the web / the web text sways in the wind once it is woven */
     int keepweb;                     /* ADVANCE: the web stays when the spider leaves it (right-click removes it) */
     double webspeed;                 /* ADVANCE: how fast the spider weaves (1 = normal, 2 = twice as fast, 0.5 = half as fast) */
-    double webthick;                 /* ADVANCE: thickness of the web's thread (1 = normal, 0.5 = thinner, 2 = twice as thick) */
+    double webthick;                 /* ADVANCE: thickness of the web's thread (0.3 = the thin default, 1 = thick, 0.05 = hair-thin, 2 = twice as thick as 1) */
     double webdew;                   /* ADVANCE: how many dew drops sparkle on the web (0 = none, the default) */
 } Cfg;
 

@@ -16,7 +16,7 @@ const Cfg DEFAULTS = {
     .enabled = 1, .speed = 420.0, .idle = 2.5, .size = 1.0, .lift = 0.0,
     .fg = "#16161c", .bg = "#9a9aae", .accent = "#1827e5",
     .fps = 30, .tofocus = 0, .shadow = 0, .hidefs = 1, .web = 0, .webtext = "",
-    .websize = 1.0, .webtextsize = 1.0, .sway = 1, .keepweb = 0, .webspeed = 1.0, .webthick = 1.0, .webdew = 0.0,
+    .websize = 1.0, .webtextsize = 1.0, .sway = 1, .keepweb = 0, .webspeed = 1.0, .webthick = 0.3, .webdew = 0.0,
 };
 
 const char *const KEY_NAME[K_COUNT] = {
@@ -27,7 +27,7 @@ const char *const KEY_NAME[K_COUNT] = {
 static const double LIMITS[K_COUNT][2] = {
     [K_SPEED] = {10, 10000}, [K_IDLE] = {0, 3600}, [K_SIZE] = {0.3, 8},
     [K_LIFT] = {-100, 100}, [K_FPS] = {5, 240},
-    [K_WEBSIZE] = {0.3, 8}, [K_WEBTEXTSIZE] = {0.3, 8}, [K_WEBSPEED] = {0.2, 5}, [K_WEBTHICK] = {0.3, 4}, [K_WEBDEW] = {0, 100},
+    [K_WEBSIZE] = {0.3, 8}, [K_WEBTEXTSIZE] = {0.3, 8}, [K_WEBSPEED] = {0.2, 5}, [K_WEBTHICK] = {0.05, 4}, [K_WEBDEW] = {0, 100},
 };
 
 int key_kind(int key)

@@ -165,7 +165,7 @@ static const struct { int key; const char *label; double lo, hi, step; const cha
     {K_WEBSIZE, "Web size", 0.3, 8, 0.1, "%.1f\xc3\x97"},            /* shown below, with the web settings */
     {K_WEBTEXTSIZE, "Web text size", 0.3, 8, 0.1, "%.1f\xc3\x97"},
     {K_WEBSPEED, "Web weaving speed", 0.2, 5, 0.1, "%.1f\xc3\x97"},
-    {K_WEBTHICK, "Web thread thickness", 0.3, 4, 0.1, "%.1f\xc3\x97"},
+    {K_WEBTHICK, "Web thread thickness", 0.05, 4, 0.05, "%.2f\xc3\x97"},
     {K_WEBDEW, "Dew drops", 0, 100, 1, "%.0f"},
 };
 #define NSL ((int)(sizeof SL / sizeof *SL))
