@@ -69,10 +69,6 @@ typedef struct Web {
     double total, speed;             /* whole path length; walking speed while weaving (px/s) */
     double x0, y0, x1, y1;           /* bounding box in screen coordinates (includes the hanging spider) */
     int text;                        /* 1 = the path writes text, 0 = an orb web */
-    /* text webs only: the silk letters (filled and criss-crossed with threads, like spiderekoadvance) */
-    double tx0, ty0, tx1, ty1;       /* ink box of the whole text                                              */
-    int *glyph;                      /* [2*i], [2*i+1]: first / last path point of glyph i (all its outlines)  */
-    int nglyph;
 } Web;
 
 void web_free(Web *w);
