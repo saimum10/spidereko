@@ -10,14 +10,14 @@
 #include <X11/Xlib.h>
 
 #define APP_NAME "spidereko-advance"
-#define WEBTEXT_BYTES 128     /* room for the web text (UTF-8, with the terminating 0)   */
-#define WEBTEXT_CHARS 40      /* ... but at most this many characters                    */
+#define WEBTEXT_BYTES 192     /* room for the web text (UTF-8, with the terminating 0; Bengali = 3 bytes per character) */
+#define WEBTEXT_CHARS 60      /* ... but at most this many characters (Unicode code points)                    */
 
 typedef double complex cplx;
 
 /* ------------------------------------------------------------------ settings */
 enum { K_ENABLED, K_SPEED, K_IDLE, K_SIZE, K_LIFT, K_FG, K_BG, K_ACCENT,
-       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_COUNT };
+       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_COUNT };
 enum { KIND_BOOL, KIND_NUM, KIND_COLOR, KIND_TEXT };
 
 typedef struct {
@@ -29,6 +29,10 @@ typedef struct {
     int hidefs;                      /* hide the spider while a full-screen window is in front */
     int web;                         /* ADVANCE: weave a web and hang in it instead of falling asleep */
     char webtext[WEBTEXT_BYTES];     /* ADVANCE: what the spider writes with its web ("" = an ordinary web) */
+    double websize;                  /* ADVANCE: scale of the orb web - independent of the spider's size */
+    double webtextsize;              /* ADVANCE: scale of the letters of the web text - independent of the spider's size */
+    int sway;                        /* ADVANCE: the web / the web text sways in the wind once it is woven */
+    int keepweb;                     /* ADVANCE: the web stays when the spider leaves it (right-click removes it) */
 } Cfg;
 
 typedef struct { double r, g, b, a; } Rgba;
@@ -58,7 +62,8 @@ void palette_from_cfg(const Cfg *c, Palette *p);
 int         utf8_next(const char **pp);      /* next code point and advance; 0 = end, -1 = bad UTF-8 */
 int         utf8_chars(const char *s);
 int         text_valid(const char *s);       /* valid UTF-8, no control characters, short enough */
-const char *font_for_cp(int cp);             /* cairo font family that should draw this character */
+double      text_width(cairo_t *cr, const char *s, double size, int bold);   /* shaped (Pango) width in px */
+void        text_show(cairo_t *cr, const char *s, double size, int bold);    /* shaped text, baseline starts at the current point */
 
 /* ------------------------------------------------------------------ the web (ADVANCE) */
 typedef struct { double x, y; int draw; } WPt;   /* draw: 0 walk, 1 frame thread, 2 faint guide (text), 3 spiral/hub thread, 4 anchor thread + ring (see web.c) */
@@ -69,12 +74,22 @@ typedef struct Web {
     double total, speed;             /* whole path length; walking speed while weaving (px/s) */
     double x0, y0, x1, y1;           /* bounding box in screen coordinates (includes the hanging spider) */
     int text;                        /* 1 = the path writes text, 0 = an orb web */
+    double u;                        /* body unit the web itself was built with (thread widths follow it) */
+    double hx, hy, su;               /* where the spider hangs, and its body unit (the web sways around this point) */
+    double swa;                      /* sway amplitude in pixels (follows the web's / the text's size) */
+    WPt *sw;                         /* scratch copy of the path, with the wind applied (one per frame) */
 } Web;
 
 void web_free(Web *w);
-void web_build(Web *w, cplx origin, double u, const char *text, double max_w, int below);
+/* rectangles (window coordinates, 2*half+1 wide) along the threads spun so far - for the web window's input region.
+ * swayed: 1 = use the positions of the last frame painted with the wind. Returns how many were written (<= max). */
+int web_hit_rects(const Web *w, double d, double ox, double oy, int swayed, int half, XRectangle *out, int max);
+/* su: the spider's body unit (hanging thread, weaving speed); wu: the orb web's unit; tu: the text letters' unit */
+void web_build(Web *w, cplx origin, double su, double wu, double tu, const char *text, double max_w, int below);
 cplx web_point(const Web *w, double d);
-void web_paint(cairo_t *cr, const Web *w, double d, double u, double ox, double oy, const struct Palette *pal, double alpha);
+/* t: seconds (any origin) - the wind; sway: 0..1, how strongly the wind moves the web (0 = still, e.g. while it is being woven) */
+void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const struct Palette *pal, double alpha,
+               double t, double sway);
 
 /* ------------------------------------------------------------------ simulation */
 enum { CHASE, SLEEP, WEB };
@@ -82,6 +97,7 @@ enum { CHASE, SLEEP, WEB };
 #define EDGE_MARGIN 4.0   /* body units: never sit closer than this to the top edge of the screen */
 #define CALM_MS     66    /* redraw interval while standing still (only the breathing moves)   */
 #define SLEEP_MS    150   /* redraw / pointer-check interval while fast asleep                 */
+#define WEB_HANG_S  1.5   /* seconds it hangs awake after the web / web text is finished, then it sleeps there */
 
 typedef struct {
     int side, group, stepping;
@@ -97,6 +113,8 @@ typedef struct {
     Leg legs[8];
     const Web *web;                  /* ADVANCE: the web being woven (owned by gui.c), NULL until it is built */
     double web_d;                    /* how far along the web's path the spider has walked */
+    double web_hang;                 /* seconds it has hung at the end of the finished web, awake */
+    int    web_sleep;                /* 1 = it has fallen asleep hanging in its web (state is still WEB, the web stays) */
     cplx web_origin;                 /* where the spider hangs */
     double u, L1, L2, rest_radius, max_reach, arrive_r, turn_min, look_min, sit_dist;
     int window_size;
@@ -108,6 +126,7 @@ void sim_wake(Sim *s);
 cplx sim_anchor_for(const Sim *s, cplx look);
 void sim_step(Sim *s, double dt, cplx target, cplx look);
 int  sim_settled(const Sim *s);
+int  sim_asleep(const Sim *s);               /* asleep on the ground (SLEEP) or asleep hanging in its web (WEB + web_sleep) */
 int  sim_calm(const Sim *s);
 void sim_leg_joints(const Sim *s, const Leg *leg, cplx *hip, cplx *knee, cplx *foot);
 

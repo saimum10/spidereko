@@ -76,7 +76,7 @@ void paint_spider(cairo_t *cr, const Sim *s, double ox, double oy, const Palette
         cairo_stroke(cr);
     }
 
-    int asleep = s->state == SLEEP;
+    int asleep = sim_asleep(s);                            /* on the ground, or hanging asleep in its web */
     double breath = (asleep || cabs(s->vel) < 5.0) ? 1.0 + 0.04 * sin(s->time * 2.4) : 1.0;
 
     cairo_save(cr);                                        /* body: the spider's own frame, +x = forward */
@@ -158,7 +158,7 @@ static const int ICON_LEGS[4][3][2] = {
     {{30, 26}, {16, 10}, {6, 8}}, {{28, 31}, {12, 26}, {3, 30}},
     {{28, 36}, {12, 42}, {4, 52}}, {{30, 41}, {18, 56}, {10, 60}},
 };
-#define ICON_ACCENT "#e45cc0"
+#define ICON_ACCENT "#1827e5"
 
 typedef struct { int tile; const char *body, *edge, *eye; double leg, halo, line; } IconStyle;
 static const IconStyle ICON_STYLES[2] = {

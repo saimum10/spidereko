@@ -244,7 +244,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential pkg-config dpkg-dev binutils curl desktop-file-utils xvfb xauth librsvg2-bin \
-            libx11-dev libxext-dev libxrandr-dev libcairo2-dev
+            libx11-dev libxext-dev libxrandr-dev libcairo2-dev libpango1.0-dev
 
       - name: Build
         run: |
@@ -367,7 +367,7 @@ jobs:
           deps="$(cd "$shl" && dpkg-shlibdeps -O -e "$root/usr/bin/spidereko-advance" 2>/dev/null | sed -n 's/^shlibs:Depends=//p')"
           if [ -z "$deps" ]; then
             echo "::warning::dpkg-shlibdeps gave nothing; using the default dependency list"
-            deps="libc6, libcairo2, libx11-6, libxext6, libxrandr2"
+            deps="libc6, libcairo2, libpango-1.0-0, libpangocairo-1.0-0, libx11-6, libxext6, libxrandr2"
           fi
           echo "Depends: $deps"
 
@@ -384,9 +384,9 @@ jobs:
           Depends: ${deps}
           Description: A spider that chases your mouse pointer - and weaves a web
            Like oneko, but a spider: eight inverse-kinematics legs, it sits just
-           above the pointer. Instead of sleeping it can weave a web, or write
-           a text of your choice with web threads.
-           This is the C "Advance" version (Xlib + Cairo); it installs next to
+           above the pointer. Before it sleeps it can weave a web, or write
+           a text of your choice with web threads, and fall asleep in it.
+           This is the C "Advance" version (Xlib + Cairo + Pango); it installs next to
            the normal spidereko package. Needs an X11 session.
           EOF
           find "$root" -type d -exec chmod 755 {} +
@@ -606,7 +606,7 @@ jobs:
           |---|---|---|
           | `spidereko-c-@VERSION@-x86_64.AppImage` | **C version, portable** (lightest) - nothing to install | make it executable, then double-click |
           | `spidereko_@VERSION@_amd64.deb` | C version, installer | `sudo apt install ./spidereko_@VERSION@_amd64.deb` |
-          | `spidereko-advance-@VERSION@-x86_64.AppImage` | **C Advance, portable** - like the C version, plus: when you stop moving the mouse the spider can **weave a web** (or write your own text with it) instead of sleeping | make it executable, then double-click |
+          | `spidereko-advance-@VERSION@-x86_64.AppImage` | **C Advance, portable** - like the C version, plus: when you stop moving the mouse the spider can **weave a web** (or write your own text with it) and fall asleep hanging in it | make it executable, then double-click |
           | `spidereko-advance_@VERSION@_amd64.deb` | C Advance, installer (own name and own settings, does not replace the normal `spidereko`) | `sudo apt install ./spidereko-advance_@VERSION@_amd64.deb` |
           | `spidereko-python-@VERSION@-x86_64.AppImage` | **Python version, portable** - Python and Qt are inside | make it executable, then double-click |
           | `spidereko-python_@VERSION@_all.deb` | Python version, installer (uses the system Python and `python3-pyqt6`) | `sudo apt install ./spidereko-python_@VERSION@_all.deb` |
@@ -616,7 +616,7 @@ jobs:
           (or `chmod +x <file>`). It needs no installation; `./<file>.AppImage -install` adds it to the app menu if you want that.
 
           * The C and Python `.deb` packages replace each other (both provide `/usr/bin/spidereko`); settings are shared and kept.
-          * **C Advance** is a separate program (`/usr/bin/spidereko-advance`, settings in `~/.config/spidereko-advance/`): turn on *Weave a web and hang in it instead of sleeping* in its settings (or run `spidereko-advance -web`), and type a text into *Web text* if the spider should write it.
+          * **C Advance** is a separate program (`/usr/bin/spidereko-advance`, settings in `~/.config/spidereko-advance/`): turn on *Weave a web, hang in it and sleep there* in its settings (or run `spidereko-advance -web`), and type a text into *Web text* if the spider should write it.
           * Needs an **X11 session** (on Wayland the spider cannot see the pointer).
           * Built on Ubuntu 24.04: the C packages and the portable apps need glibc 2.39 or newer (Debian 13, Ubuntu 24.04, Fedora 40, ...).
           * `-tofocus` in the Python version needs `xdotool` installed on the system.

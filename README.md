@@ -169,17 +169,21 @@ DESKTOP
 
 `c-advance/` is a copy of the C version with one extra feature. It is a **separate program** (`spidereko-advance`, its own settings in `~/.config/spidereko-advance/`), so it can be installed next to the normal `spidereko`; nothing of the normal versions changed.
 
-Normally the spider falls asleep when you stop moving the mouse - that still works. Advance adds a second choice:
+Normally the spider falls asleep on the spot when you stop moving the mouse - that still works. Advance adds a second choice: it weaves first and falls asleep *in its web*:
 
-* **Weave a web and hang in it instead of sleeping** (settings checkbox, or `-web` / `-noweb`). When the pointer has been still for the "Rests after" time, the spider walks out and spins an orb web, then hangs in the middle of it, watching the pointer. Move the mouse and the web fades away while the spider runs after you.
-* **Web text** (settings input field, or `-webtext "TEXT"`). If you type something, the spider writes it with web thread (letter outlines) and hangs below it on a thread. Leave it empty and the spider weaves an ordinary web. Up to 40 characters; Ctrl+V pastes, Ctrl+U clears. Near the top edge of the screen the text is written *under* the spider instead of above.
+* **Weave a web, hang in it and sleep there** (settings checkbox, or `-web` / `-noweb`). When the pointer has been still for the "Rests after" time, the spider walks out and spins an orb web (or writes the web text), then hangs at the end of it for a moment, watching the pointer - and then curls up and falls asleep right there ("z z z"), the web stays. Move the mouse and the web fades away while the spider wakes up and runs after you.
+* **Web text** (settings input field, or `-webtext "TEXT"`). If you type something, the spider writes it with web thread (letter outlines) and hangs below it on a thread. Leave it empty and the spider weaves an ordinary web. Up to 60 characters (Unicode code points - a Bengali letter with its vowel sign counts as two or three); Ctrl+V pastes, Ctrl+U clears. Near the top edge of the screen the text is written *under* the spider instead of above.
+* **Web size** and **Web text size** (settings sliders, or `-websize N` / `-webtextsize N`, 0.3 - 8, default 1). These are separate from the spider's `-size`: changing the spider's size no longer changes the web. *Web size* scales the orb web, *Web text size* scales the letters of the web text.
+* **The web sways in the wind** (settings checkbox, on by default). Once the web (or the web text) is finished it starts to sway softly, with gusts: the spider's hub / hanging thread and the anchor threads stay in place, the rest moves the more, the farther it is from the spider. The web is redrawn about 25 times a second while it sways; Untick the checkbox and it stays still, at no extra cost.
+* **Keep the web after the spider leaves** (settings checkbox, off by default). Normally the web fades away when you move the mouse. With this on, the web stays where it is (and keeps swaying) while the spider runs after the pointer. **Right-click a thread** of the kept web to remove it. It also goes away when the spider weaves a new web, when you untick "Weave a web" (or change the web settings), and when the spider is switched off or hidden. Only the threads themselves take mouse clicks (a few pixels wide; a left click there does nothing); everywhere else the clicks go through to the windows below.
 
 ```sh
+# extra build dependency compared with the normal C version: Pango  (Debian/Ubuntu: sudo apt install libpango1.0-dev)
 cd c-advance && make && ./spidereko-advance -install      # or use the AppImage / .deb from the release
 spidereko-advance -web -webtext "Hello"                     # try it: stop moving the mouse for a few seconds
 ```
 
-Notes: Latin letters and digits are drawn exactly. Bengali (and other complex scripts) are drawn letter by letter with no shaping, so vowel signs and conjuncts are not combined the way a proper text renderer would do it. Typing Bengali in the field works through your keyboard layout / input method, or paste it with Ctrl+V. The release workflow builds `spidereko-advance-<version>-x86_64.AppImage` and `spidereko-advance_<version>_amd64.deb` next to the other files.
+Notes: text is shaped with Pango, so **Bengali** (vowel signs, conjuncts, reph, ya-phala, ...) and other complex scripts are drawn the way a proper text renderer does it, in the settings window and in the web. Any installed font that has the characters is used (e.g. `fonts-noto-core` / `fonts-beng` / Lohit Bengali) - without a Bengali font you will see empty boxes. Typing Bengali in the field works through your keyboard layout / input method (ibus, fcitx, ...), or paste it with Ctrl+V. The release workflow builds `spidereko-advance-<version>-x86_64.AppImage` and `spidereko-advance_<version>_amd64.deb` next to the other files.
 
 ## Uninstall
 

@@ -234,9 +234,34 @@ static int web_live, web_fading;           /* a web is on the screen / it is fad
 static double web_shown = -1, web_cur_d, web_cur_a = 1;   /* how much of it the window shows now (-1 = redraw) */
 static int64_t web_fade_t0;
 #define WEB_FADE_MS 700
+/* the wind: it starts blowing (gently, over WEB_SWAY_RAMP_MS) once the web is finished, and is redrawn at most
+ * every WEB_SWAY_MS (or fps, if that is slower) - a swaying web needs no more than ~25 frames per second */
+#define WEB_SWAY_RAMP_MS 2500
+#define WEB_SWAY_MS      40
+static int64_t web_done_ms = -1;           /* when the weaving was finished (-1 = not yet) */
+static double  web_cur_amp;                /* how strongly the wind moves the web now, 0..1 */
+/* "Keep the web after the spider leaves": the web stays (and sways); right-click on a thread removes it. For that
+ * the web window takes mouse clicks on the threads (a few pixels wide, redrawn with the wind) - everywhere else they
+ * still go through to the windows below. Without the setting the window takes no clicks at all. */
+static int     web_kept;                   /* the spider has left, the web stays */
+static int64_t web_drawn_ms, web_shape_ms;
+#define WEB_SHAPE_MS 250
+#define WEB_HIT_HALF 4                     /* the hit area is 9 x 9 pixels around every point of a thread */
+#define WEB_HIT_MAX  4000
+
+static void web_input(int on, int64_t now) /* which part of the web window takes clicks: the threads (on) or nothing */
+{
+    if (!wl.win) return;
+    static XRectangle rc[WEB_HIT_MAX];
+    int n = on ? web_hit_rects(&web, web_cur_d, wl.ox, wl.oy, web_cur_amp > 0.001, WEB_HIT_HALF, rc, WEB_HIT_MAX) : 0;
+    XShapeCombineRectangles(g_dpy, wl.win, ShapeInput, 0, 0, rc, n, ShapeSet, Unsorted);
+    web_shape_ms = now;
+}
 
 static void web_teardown(void)             /* forget the web completely (also when the settings change) */
 {
+    web_input(0, 0);
+    web_kept = 0;
     if (wl.win && wl.mapped) {
         XUnmapWindow(g_dpy, wl.win);
         wl.mapped = 0;
@@ -245,24 +270,29 @@ static void web_teardown(void)             /* forget the web completely (also wh
     sim.web = NULL;
     web_live = web_fading = 0;
     web_shown = -1;
+    web_done_ms = -1;
+    web_cur_amp = 0;
 }
 
-static void web_render(double d, double alpha)
+static void web_render(double d, double alpha, int64_t now, double amp)
 {
     if (!wl.win || !wl.mapped) return;
     layer_clear(&wl);
-    web_paint(wl.icr, &web, d, sim.u, wl.ox, wl.oy, &pal, alpha);
+    web_paint(wl.icr, &web, d, wl.ox, wl.oy, &pal, alpha, (double)(now % 1000000000) / 1000.0, amp);
     layer_flush(&wl);
     web_shown = web_cur_d = d;
     web_cur_a = alpha;
+    web_cur_amp = amp;
+    web_drawn_ms = now;
 }
 
 static void web_start(void)                /* the spider has stopped moving: build its web where it hangs */
 {
     int mx, my, mw, mh;
     app_monitor_at((int)creal(sim.web_origin), (int)cimag(sim.web_origin), &mx, &my, &mw, &mh);
-    int below = cimag(sim.web_origin) - my < 20.0 * sim.u;     /* too near the top edge: write under the spider */
-    web_build(&web, sim.web_origin, sim.u, g_cfg.webtext, 0.92 * mw, below);
+    double wu = 5.0 * g_cfg.websize, tu = 5.0 * g_cfg.webtextsize;   /* the web and its text have their own size settings */
+    int below = cimag(sim.web_origin) - my < fmax(20.0 * sim.u, 12.0 * sim.u + 8.0 * tu);   /* too near the top edge: write under the spider */
+    web_build(&web, sim.web_origin, sim.u, wu, tu, g_cfg.webtext, 0.92 * mw, below);
     int w = (int)(web.x1 - web.x0), h = (int)(web.y1 - web.y0);
     if (web.n < 2 || w < 1 || h < 1 || w > 8192 || h > 8192) {  /* nothing sensible to draw: just hang there */
         web_free(&web);
@@ -270,8 +300,11 @@ static void web_start(void)                /* the spider has stopped moving: bui
     }
     sim.web = &web;
     sim.web_d = 0;
-    if (!wl.win) layer_create(&wl, w, h);
-    else layer_size(&wl, w, h);
+    if (!wl.win) {
+        layer_create(&wl, w, h);
+        XSelectInput(g_dpy, wl.win, ExposureMask | ButtonPressMask);   /* (a click only arrives while a kept web takes clicks) */
+    } else layer_size(&wl, w, h);
+    web_input(0, 0);
     wl.ox = (int)web.x0;
     wl.oy = (int)web.y0;
     XMoveWindow(g_dpy, wl.win, wl.ox, wl.oy);
@@ -283,23 +316,60 @@ static void web_start(void)                /* the spider has stopped moving: bui
     web_live = 1;
     web_fading = 0;
     web_shown = -1;
+    web_done_ms = -1;
+    web_cur_amp = 0;
+}
+
+static double web_amp_now(int64_t now, double d)   /* how strongly the wind blows: 0 until the web is woven, then it rises softly */
+{
+    if (!g_cfg.sway) { web_done_ms = -1; return 0; }          /* switched off (it starts softly again when switched on) */
+    if (!(web.total > 0 && d >= web.total)) return 0;
+    if (web_done_ms < 0) web_done_ms = now;
+    double k = (double)(now - web_done_ms) / WEB_SWAY_RAMP_MS;
+    if (k > 1) k = 1;
+    return k * k * (3.0 - 2.0 * k);
+}
+
+static void web_fade_start(int64_t now)
+{
+    web_kept = 0;
+    web_input(0, now);
+    web_fading = 1;
+    web_fade_t0 = now;
 }
 
 static void web_update(int64_t now)       /* once per tick: build / draw / fade */
 {
     if (sim.state == WEB) {
         if (web_fading) web_teardown();    /* a new web starts while the old one is still fading */
-        if (!web_live) web_start();
-        if (web_live && sim.web_d != web_shown) web_render(sim.web_d, 1.0);
+        if (!sim.web) {                    /* a new web (one that was kept makes room for it) */
+            if (web_live) web_teardown();
+            web_start();
+        }
+        if (web_live) {
+            double amp = web_amp_now(now, sim.web_d);
+            if (sim.web_d != web_shown || amp > 0) web_render(sim.web_d, 1.0, now, amp);
+        }
     } else if (web_live && !web_fading) {  /* the spider has left its web */
-        web_fading = 1;
-        web_fade_t0 = now;
         sim.web = NULL;
+        if (!web_kept) {
+            if (g_cfg.keepweb) { web_kept = 1; web_input(1, now); }
+            else web_fade_start(now);
+        }
+    }
+    if (web_kept && !web_fading) {         /* it stays: still swaying, until it is removed */
+        if (!g_cfg.keepweb) web_fade_start(now);                 /* the setting was switched off */
+        else {
+            double amp = web_amp_now(now, web_cur_d);
+            if (web_shown < 0 || ((amp > 0 || web_cur_amp > 0) && now - web_drawn_ms >= WEB_SWAY_MS))
+                web_render(web_cur_d, 1.0, now, amp);
+            if (now - web_shape_ms >= WEB_SHAPE_MS) web_input(1, now);
+        }
     }
     if (web_fading) {
         double a = 1.0 - (double)(now - web_fade_t0) / WEB_FADE_MS;
         if (a <= 0) web_teardown();
-        else web_render(web.total, a);
+        else web_render(web_cur_d, a, now, g_cfg.sway ? web_cur_amp : 0);   /* it keeps swaying while it fades */
     }
 }
 
@@ -428,7 +498,8 @@ static void apply_settings(const Cfg *n)
         sim_set_size(&sim);
         layer_size(&ov, sim.window_size, sim.window_size);
     }
-    int web_changed = g_cfg.web != old.web || strcmp(g_cfg.webtext, old.webtext) != 0 || g_cfg.size != old.size;
+    int web_changed = g_cfg.web != old.web || strcmp(g_cfg.webtext, old.webtext) != 0 ||
+                      g_cfg.websize != old.websize || g_cfg.webtextsize != old.webtextsize;   /* the spider's size no longer matters here */
     if (web_changed) web_teardown();                                         /* weave the new web from scratch */
     web_shown = -1;                                                          /* (new colours: draw the web again) */
     if (g_cfg.size != old.size || g_cfg.lift != old.lift || web_changed) sim_wake(&sim);   /* a sleeper must reach its new spot */
@@ -598,13 +669,22 @@ static void tick(int64_t now)
         XMoveWindow(g_dpy, ov.win, ov.ox, ov.oy);
         ov.px = ov.ox; ov.py = ov.oy; ov.placed = 1;
     }
-    overlay_render();
-
     int settled = sim_settled(&sim), interval;       /* redraw at full rate only while something really moves */
+    static int64_t ov_drawn_ms;
+    if (!(settled && web_cur_amp > 0 && now - ov_drawn_ms < SLEEP_MS)) {   /* a sleeper under a swaying web: the web is redrawn
+                                                                           * often, the sleeping spider as before */
+        overlay_render();
+        ov_drawn_ms = now;
+    }
+
     if (settled) interval = SLEEP_MS;
     else if (sim_calm(&sim)) interval = fast_ms > CALM_MS ? fast_ms : CALM_MS;
     else interval = fast_ms;
     if (web_fading && interval > fast_ms) interval = fast_ms;
+    if (web_live && web_cur_amp > 0) {               /* the wind is blowing: keep the web moving */
+        int sway_ms = fast_ms > WEB_SWAY_MS ? fast_ms : WEB_SWAY_MS;
+        if (interval > sway_ms) interval = sway_ms;
+    }
     t_tick = now + interval;
 }
 
@@ -648,7 +728,7 @@ static void handle_event(XEvent *ev)
     case Expose:
         if (ev->xexpose.count) break;
         if (ev->xexpose.window == ov.win) overlay_render();
-        else if (ev->xexpose.window == wl.win) web_render(web_cur_d, web_cur_a);
+        else if (ev->xexpose.window == wl.win) web_render(web_cur_d, web_cur_a, now_ms(), web_cur_amp);
         else if (ev->xexpose.window == tray.win) tray_draw();
         break;
     case ConfigureNotify:
@@ -668,6 +748,8 @@ static void handle_event(XEvent *ev)
         if (ev->xbutton.window == tray.win) {
             if (ev->xbutton.button == Button1) ui_open_settings();
             else if (ev->xbutton.button == Button3) ui_menu_open(ev->xbutton.x_root, ev->xbutton.y_root);
+        } else if (ev->xbutton.window == wl.win && ev->xbutton.button == Button3 && web_kept && !web_fading) {
+            web_fade_start(now_ms());                /* right-click on a thread of a kept web: it fades away */
         }
         break;
     }

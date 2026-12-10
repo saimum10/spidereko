@@ -86,6 +86,7 @@ void sim_wake(Sim *s)
     if (s->state != CHASE) {
         s->state = CHASE;
         s->idle_t = 0;
+        s->web_sleep = 0;
     }
 }
 
@@ -127,7 +128,7 @@ static void walk_legs(Sim *s, double dt, double speed)
     int moving = speed > 30.0;
     double radius = s->rest_radius;
     double trigger = radius * (moving ? 0.45 : 0.12);
-    double dur = s->state == CHASE || s->state == WEB ? fmax(0.045, fmin(0.12, 0.9 * radius / fmax(speed, 1.0))) : 0.25;
+    double dur = !sim_asleep(s) ? fmax(0.045, fmin(0.12, 0.9 * radius / fmax(speed, 1.0))) : 0.25;
     cplx forward = moving ? s->vel / speed : 0;
     int airborne = 0;                               /* bit g set = a leg of group g is in the air */
     for (int i = 0; i < 8; i++)
@@ -160,13 +161,20 @@ static void walk_legs(Sim *s, double dt, double speed)
 }
 
 /* ADVANCE: weaving. The spider rides along the web's path (so the thread tip is always right under it), its
- * legs just follow the movement. When the path is finished it hangs at the end (the hub / the hanging thread). */
+ * legs just follow the movement. When the path is finished it hangs at the end (the hub / the hanging thread),
+ * looks at the pointer for a moment (WEB_HANG_S) and then curls up and falls asleep right there - the web stays. */
 static void web_step(Sim *s, double dt, cplx look)
 {
     cplx old = s->pos;
+    int finished = 1;                                  /* no web at all (nothing sensible to draw) also counts */
     if (s->web && s->web->n > 1) {
         s->web_d = fmin(s->web_d + s->web->speed * dt, s->web->total);
         s->pos = web_point(s->web, s->web_d);
+        finished = s->web_d >= s->web->total;
+    }
+    if (finished && !s->web_sleep) {
+        s->web_hang += dt;
+        if (s->web_hang >= WEB_HANG_S) s->web_sleep = 1;
     }
     s->vel = dt > 0 ? (s->pos - old) / dt : 0;
     double speed = cabs(s->vel), want_h = 0;
@@ -179,12 +187,12 @@ static void web_step(Sim *s, double dt, cplx look)
         want_h = atan2(cimag(tl), creal(tl));
         have_h = 1;
     }
-    if (have_h) {
+    if (have_h && !s->web_sleep) {                     /* a sleeper keeps its heading */
         double max_turn = 9.0 * dt;
         s->heading += fmax(-max_turn, fmin(max_turn, wrap_angle(want_h - s->heading)));
         s->heading = wrap_angle(s->heading);
     }
-    s->curl += (1.0 - s->curl) * fmin(1.0, 3.0 * dt);
+    s->curl += ((s->web_sleep ? 0.45 : 1.0) - s->curl) * fmin(1.0, 3.0 * dt);
     place_hips(s);
     walk_legs(s, dt, speed);
 }
@@ -199,6 +207,7 @@ void sim_step(Sim *s, double dt, cplx target, cplx look)
     if ((s->state == SLEEP || s->state == WEB) && cabs(target - s->anchor) > WAKE_DIST) {
         s->state = CHASE;
         s->idle_t = 0;
+        s->web_sleep = 0;
     }
     if (s->state == WEB) {
         web_step(s, dt, look);
@@ -232,10 +241,12 @@ void sim_step(Sim *s, double dt, cplx target, cplx look)
             s->idle_t += dt;
             if (s->idle_t >= cfg->idle) {
                 s->anchor = target;
-                if (cfg->web) {                       /* ADVANCE: weave a web instead of sleeping */
+                if (cfg->web) {                       /* ADVANCE: weave a web first (it sleeps in it afterwards) */
                     s->state = WEB;
                     s->web = NULL;                    /* gui.c builds it right away */
                     s->web_d = 0;
+                    s->web_hang = 0;
+                    s->web_sleep = 0;
                     s->web_origin = s->pos;
                 } else {
                     s->state = SLEEP;
@@ -259,9 +270,14 @@ void sim_step(Sim *s, double dt, cplx target, cplx look)
     walk_legs(s, dt, speed);
 }
 
+int sim_asleep(const Sim *s)
+{
+    return s->state == SLEEP || (s->state == WEB && s->web_sleep);
+}
+
 int sim_settled(const Sim *s)
 {
-    return s->state == SLEEP && s->curl < 0.47 && cabs(s->vel) < 1.0 && sim_calm(s);
+    return sim_asleep(s) && s->curl < 0.47 && cabs(s->vel) < 1.0 && sim_calm(s);
 }
 
 int sim_calm(const Sim *s)

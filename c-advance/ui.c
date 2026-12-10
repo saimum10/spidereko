@@ -34,40 +34,23 @@ enum { AL_LEFT, AL_CENTER, AL_RIGHT };
 
 static void text(cairo_t *cr, double x, double y, const char *s, double size, int bold, Rgba c, int align)
 {
-    cairo_select_font_face(cr, "sans-serif", CAIRO_FONT_SLANT_NORMAL, bold ? CAIRO_FONT_WEIGHT_BOLD : CAIRO_FONT_WEIGHT_NORMAL);
-    cairo_set_font_size(cr, size);
-    cairo_text_extents_t e;
-    cairo_text_extents(cr, s, &e);
-    if (align == AL_CENTER) x -= e.x_advance / 2;
-    else if (align == AL_RIGHT) x -= e.x_advance;
+    double w = text_width(cr, s, size, bold);
+    if (align == AL_CENTER) x -= w / 2;
+    else if (align == AL_RIGHT) x -= w;
     col(cr, c);
     cairo_move_to(cr, x, y);
-    cairo_show_text(cr, s);
+    text_show(cr, s, size, bold);
 }
 
-/* A line of UTF-8 text, character by character, each with the font that has it. Returns the x where it ended. */
+/* A line of UTF-8 text (shaped, so Bengali is drawn properly). Returns the x where it ended. */
 static double text_utf8(cairo_t *cr, double x, double y, const char *s, double size, Rgba c, int draw)
 {
     col(cr, c);
-    for (;;) {
-        const char *st = s;
-        int cp = utf8_next(&s);
-        if (cp <= 0) break;
-        char ch[8];
-        size_t len = (size_t)(s - st);
-        memcpy(ch, st, len);
-        ch[len] = 0;
-        cairo_select_font_face(cr, font_for_cp(cp), CAIRO_FONT_SLANT_NORMAL, CAIRO_FONT_WEIGHT_NORMAL);
-        cairo_set_font_size(cr, size);
-        cairo_text_extents_t e;
-        cairo_text_extents(cr, ch, &e);
-        if (draw) {
-            cairo_move_to(cr, x, y);
-            cairo_show_text(cr, ch);
-        }
-        x += e.x_advance;
+    if (draw) {
+        cairo_move_to(cr, x, y);
+        text_show(cr, s, size, 0);
     }
-    return x;
+    return x + text_width(cr, s, size, 0);
 }
 
 /* ------------------------------------------------------------------ a top-level window drawn through an image */
@@ -167,7 +150,7 @@ typedef struct { int kind, key, x, y, w, h; const char *label; } Wd;
 
 #define SW_W 480
 static Win SW;
-static Wd wd[24];
+static Wd wd[32];
 static int nwd, sw_drag = -1;
 static int sw_focus;                      /* the web-text field has the keyboard */
 static XIC sw_ic;                         /* input context: UTF-8 typing, keyboard layouts, input methods */
@@ -179,6 +162,8 @@ static const struct { int key; const char *label; double lo, hi, step; const cha
     {K_LIFT, "Height above cursor", -100, 100, 1, "%.0f"},
     {K_IDLE, "Rests after", 0, 60, 0.1, "%.1f s"},
     {K_FPS, "Smoothness", 10, 120, 1, "%.0f fps"},
+    {K_WEBSIZE, "Web size", 0.3, 8, 0.1, "%.1f\xc3\x97"},            /* shown below, with the web settings */
+    {K_WEBTEXTSIZE, "Web text size", 0.3, 8, 0.1, "%.1f\xc3\x97"},
 };
 #define NSL ((int)(sizeof SL / sizeof *SL))
 
@@ -190,7 +175,7 @@ static int sl_index(int key)
 
 static void wd_add(int kind, int key, int x, int y, int w, int h, const char *label)
 {
-    if (nwd < 24) wd[nwd++] = (Wd){kind, key, x, y, w, h, label};
+    if (nwd < 32) wd[nwd++] = (Wd){kind, key, x, y, w, h, label};
 }
 
 static int sw_layout(void)
@@ -201,6 +186,7 @@ static int sw_layout(void)
     wd_add(WK_CHECK, K_ENABLED, 16, y, SW_W - 32, 24, "Spider on");
     y += 38;
     for (int i = 0; i < NSL; i++) {
+        if (SL[i].key == K_WEBSIZE || SL[i].key == K_WEBTEXTSIZE) continue;
         wd_add(WK_SLIDER, SL[i].key, 170, y, 210, 24, SL[i].label);
         y += 34;
     }
@@ -216,8 +202,16 @@ static int sw_layout(void)
     y += 32;
     wd_add(WK_CHECK, K_HIDEFS, 16, y, SW_W - 32, 24, "Hide the spider during full-screen video or games");
     y += 40;
-    wd_add(WK_CHECK, K_WEB, 16, y, SW_W - 32, 24, "Weave a web and hang in it instead of sleeping");
+    wd_add(WK_CHECK, K_WEB, 16, y, SW_W - 32, 24, "Weave a web, hang in it and sleep there");
+    y += 30;
+    wd_add(WK_CHECK, K_SWAY, 16, y, SW_W - 32, 24, "The web sways in the wind");
+    y += 30;
+    wd_add(WK_CHECK, K_KEEPWEB, 16, y, SW_W - 32, 24, "Keep the web after the spider leaves (right-click it to remove)");
     y += 34;
+    wd_add(WK_SLIDER, K_WEBSIZE, 170, y, 210, 24, "Web size");
+    y += 34;
+    wd_add(WK_SLIDER, K_WEBTEXTSIZE, 170, y, 210, 24, "Web text size");
+    y += 38;
     wd_add(WK_LABEL, -1, 16, y, 140, 28, "Web text");
     wd_add(WK_TEXT, K_WEBTEXT, 170, y, SW_W - 170 - 16, 28, "");
     y += 30;
@@ -471,7 +465,7 @@ static void sw_event(XEvent *ev)
         break;
     case KeyPress: {
         KeySym ks = NoSymbol;
-        char buf[64];
+        char buf[256];
         int n;
         Status st = 0;
         if (sw_ic) {

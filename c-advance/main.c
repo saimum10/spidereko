@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <langinfo.h>
 #include <locale.h>
 
 static const char *USAGE =
@@ -35,8 +36,10 @@ static const char *USAGE =
     "  -accent C    abdomen mark color (default %s)\n"
     "  -fps N       animation frame rate (default %d; the lower, the lighter)\n"
     "  -tofocus / -notofocus    chase the focused window / the pointer\n"
-    "  -web / -noweb            ADVANCE: weave a web and hang in it instead of falling asleep (default off)\n"
+    "  -web / -noweb            ADVANCE: weave a web (or write the web text), hang in it and fall asleep there (default off)\n"
     "  -webtext TEXT            ADVANCE: the spider writes TEXT with its web (\"\" = an ordinary web)\n"
+    "  -websize N               ADVANCE: scale of the web itself, 0.3..8, independent of -size (default %g)\n"
+    "  -webtextsize N           ADVANCE: scale of the web text letters, 0.3..8, independent of -size (default %g)\n"
     "  -shadow / -noshadow      soft shadow under the spider (default off)\n"
     "  -hidefs / -nohidefs      hide the spider while a full-screen window (video, game) is in front (default on)\n"
     "  -settings -on -off -reset -stop -toggle -install -uninstall -h\n"
@@ -47,7 +50,7 @@ static const char *USAGE =
 static void usage(FILE *out)
 {
     fprintf(out, USAGE, DEFAULTS.speed, DEFAULTS.idle, DEFAULTS.size, DEFAULTS.lift, DEFAULTS.fg, DEFAULTS.bg,
-            DEFAULTS.accent, DEFAULTS.fps);
+            DEFAULTS.accent, DEFAULTS.fps, DEFAULTS.websize, DEFAULTS.webtextsize);
 }
 
 static void die_usage(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
@@ -72,6 +75,7 @@ typedef struct {
 static const struct { const char *name; int key; } VALUE_OPTS[] = {
     {"speed", K_SPEED}, {"idle", K_IDLE}, {"size", K_SIZE}, {"lift", K_LIFT},
     {"fg", K_FG}, {"bg", K_BG}, {"accent", K_ACCENT}, {"fps", K_FPS}, {"webtext", K_WEBTEXT},
+    {"websize", K_WEBSIZE}, {"webtextsize", K_WEBTEXTSIZE},
 };
 
 static void parse_args(int argc, char **argv, Args *a)
@@ -155,6 +159,11 @@ static void describe(char *out, size_t n, const Args *a, int reset)
 int main(int argc, char **argv)
 {
     setlocale(LC_CTYPE, "");                    /* UTF-8 text in the settings window; numbers stay locale-independent */
+    if (!strstr(nl_langinfo(CODESET), "UTF-8") && !strstr(nl_langinfo(CODESET), "utf8")) {
+        /* started from a "C" / POSIX locale (autostart, AppImage, ssh ...): the X input method would not give UTF-8, and
+         * Bengali could not be typed - so fall back to a UTF-8 locale */
+        if (!setlocale(LC_CTYPE, "C.UTF-8")) setlocale(LC_CTYPE, "en_US.UTF-8");
+    }
     signal(SIGUSR1, SIG_IGN);                   /* a stray "settings changed" signal must never kill us */
     Args a;
     parse_args(argc, argv, &a);
