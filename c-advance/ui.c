@@ -145,7 +145,7 @@ static int is_delete(const XEvent *ev)
 }
 
 /* ================================================================== settings window */
-enum { WK_LABEL, WK_CHECK, WK_SLIDER, WK_COLOR, WK_BUTTON, WK_TEXT, WK_HINT };
+enum { WK_LABEL, WK_CHECK, WK_SLIDER, WK_COLOR, WK_BUTTON, WK_TEXT, WK_HINT, WK_DROPDOWN };
 typedef struct { int kind, key, x, y, w, h; const char *label; } Wd;
 
 #define SW_W 480
@@ -153,6 +153,21 @@ static Win SW;
 static Wd wd[32];
 static int nwd, sw_drag = -1;
 static int sw_focus;                      /* the web-text field has the keyboard */
+
+/* the drop-down next to "Keep the web": how long the kept web stays (seconds) */
+static const int KEEP_OPTS[] = {20, 30, 60, 120, 180, 300};
+#define NKEEP ((int)(sizeof KEEP_OPTS / sizeof *KEEP_OPTS))
+#define DD_ITEM_H 24
+static int dd_open, dd_hover = -1;        /* the list is open / the item under the pointer */
+
+static void keep_label(double secs, char *buf, size_t n)
+{
+    long s = lround(secs);
+    if (s >= 60 && s % 60 == 0) snprintf(buf, n, "%ld min", s / 60);
+    else snprintf(buf, n, "%ld sec", s);
+}
+
+static const Wd *dd_widget(void);          /* the drop-down widget (defined with the others below) */
 static XIC sw_ic;                         /* input context: UTF-8 typing, keyboard layouts, input methods */
 static Atom a_clipboard, a_paste;
 
@@ -209,7 +224,8 @@ static int sw_layout(void)
     y += 30;
     wd_add(WK_CHECK, K_SWAY, 16, y, SW_W - 32, 24, "The web sways in the wind");
     y += 30;
-    wd_add(WK_CHECK, K_KEEPWEB, 16, y, SW_W - 32, 24, "Keep the web after the spider leaves (right-click it to remove)");
+    wd_add(WK_CHECK, K_KEEPWEB, 16, y, 300, 24, "Keep the web after the spider leaves");
+    wd_add(WK_DROPDOWN, K_KEEPTIME, SW_W - 16 - 130, y, 130, 24, "");
     y += 34;
     wd_add(WK_SLIDER, K_WEBSIZE, 170, y, 210, 24, "Web size");
     y += 34;
@@ -233,6 +249,12 @@ static int sw_layout(void)
     wd_add(WK_BUTTON, 0, 16, y, 150, 30, "Reset to defaults");
     wd_add(WK_BUTTON, 1, SW_W - 16 - 100, y, 100, 30, "Close");
     return y + 30 + 16;
+}
+
+static const Wd *dd_widget(void)
+{
+    for (int i = 0; i < nwd; i++) if (wd[i].kind == WK_DROPDOWN) return &wd[i];
+    return NULL;
 }
 
 static double lightness(Rgba c)
@@ -358,6 +380,47 @@ static void sw_draw(void)
             cairo_stroke(cr);
             text(cr, d->x + d->w / 2.0, d->y + 20, d->label, 13, 0, C_TEXT, AL_CENTER);
             break;
+        case WK_DROPDOWN: {
+            char buf[32];
+            int on = cfg_get_num(&g_cfg, K_KEEPWEB) != 0;       /* disabled (greyed out) while "Keep the web" is off */
+            keep_label(cfg_get_num(&g_cfg, d->key), buf, sizeof buf);
+            rrect(cr, d->x, d->y, d->w, d->h, 5);
+            col(cr, on ? C_WHITE : C_BG);
+            cairo_fill_preserve(cr);
+            col(cr, C_EDGE);
+            cairo_set_line_width(cr, 1);
+            cairo_stroke(cr);
+            text(cr, d->x + 10, d->y + 17, buf, 13, 0, on ? C_TEXT : C_EDGE, AL_LEFT);
+            col(cr, on ? C_TEXT : C_EDGE);                      /* the arrow */
+            cairo_move_to(cr, d->x + d->w - 20, d->y + 9);
+            cairo_line_to(cr, d->x + d->w - 10, d->y + 9);
+            cairo_line_to(cr, d->x + d->w - 15, d->y + 15);
+            cairo_close_path(cr);
+            cairo_fill(cr);
+            break;
+        }
+        }
+    }
+    const Wd *dw = dd_open ? dd_widget() : NULL;                 /* the open list, over everything else */
+    if (dw) {
+        double cur = cfg_get_num(&g_cfg, dw->key);
+        int ly = dw->y + dw->h + 2;
+        rrect(cr, dw->x, ly, dw->w, NKEEP * DD_ITEM_H + 4, 5);
+        col(cr, C_WHITE);
+        cairo_fill_preserve(cr);
+        col(cr, C_EDGE);
+        cairo_set_line_width(cr, 1);
+        cairo_stroke(cr);
+        for (int i = 0; i < NKEEP; i++) {
+            char buf[32];
+            int iy = ly + 2 + i * DD_ITEM_H, is_cur = fabs(cur - KEEP_OPTS[i]) < 0.5;
+            if (i == dd_hover || is_cur) {
+                rrect(cr, dw->x + 3, iy, dw->w - 6, DD_ITEM_H, 4);
+                if (i == dd_hover) col(cr, C_FILL); else col(cr, C_BTN);
+                cairo_fill(cr);
+            }
+            keep_label(KEEP_OPTS[i], buf, sizeof buf);
+            text(cr, dw->x + 12, iy + 17, buf, 13, is_cur, i == dd_hover ? C_WHITE : C_TEXT, AL_LEFT);
         }
     }
     cairo_destroy(cr);
@@ -406,6 +469,8 @@ static void sw_close(void)
     sw_ic = NULL;
     sw_focus = 0;
     sw_drag = -1;
+    dd_open = 0;
+    dd_hover = -1;
     win_close(&SW);
 }
 
@@ -500,7 +565,11 @@ static void sw_event(XEvent *ev)
         buf[n] = 0;
         if (ks == NoSymbol) ks = XLookupKeysym(&ev->xkey, 0);
         int ctrl = (ev->xkey.state & ControlMask) != 0;
-        if (ks == XK_Escape) { sw_close(); return; }
+        if (ks == XK_Escape) {
+            if (dd_open) { dd_open = 0; dd_hover = -1; sw_draw(); }
+            else sw_close();
+            return;
+        }
         if (!sw_focus) break;
         if (ctrl && (ks == XK_v || ks == XK_V)) sw_paste(ev->xkey.time);
         else if (ctrl && (ks == XK_u || ks == XK_U)) app_commit_str(K_WEBTEXT, "");
@@ -525,6 +594,18 @@ static void sw_event(XEvent *ev)
     }
     case ButtonPress:
         if (ev->xbutton.button != Button1) break;
+        if (dd_open) {                                            /* the list is open: pick an item, or any click closes it */
+            const Wd *dw = dd_widget();
+            int x = ev->xbutton.x, y = ev->xbutton.y;
+            dd_open = 0;
+            dd_hover = -1;
+            if (dw && x >= dw->x && x < dw->x + dw->w) {
+                int item = (y - (dw->y + dw->h + 2 + 2)) / DD_ITEM_H;
+                if (y >= dw->y + dw->h + 4 && item >= 0 && item < NKEEP) app_commit_num(dw->key, KEEP_OPTS[item]);
+            }
+            sw_draw();
+            break;
+        }
         {
             int was = sw_focus;
             sw_focus = 0;                                         /* a click anywhere else leaves the text field */
@@ -545,6 +626,11 @@ static void sw_event(XEvent *ev)
             } else if (d->kind == WK_TEXT) {
                 sw_focus = 1;
                 sw_draw();
+            } else if (d->kind == WK_DROPDOWN) {
+                if (!cfg_get_num(&g_cfg, K_KEEPWEB)) break;         /* disabled while "Keep the web" is off */
+                dd_open = 1;
+                dd_hover = -1;
+                sw_draw();
             } else if (d->kind == WK_COLOR) {
                 cd_open(d->key);
             } else if (d->kind == WK_BUTTON) {
@@ -556,6 +642,15 @@ static void sw_event(XEvent *ev)
         break;
     case MotionNotify:
         if (sw_drag >= 0) slider_set(&wd[sw_drag], ev->xmotion.x);
+        else if (dd_open) {
+            const Wd *dw = dd_widget();
+            int x = ev->xmotion.x, y = ev->xmotion.y, hv = -1;
+            if (dw && x >= dw->x && x < dw->x + dw->w && y >= dw->y + dw->h + 4) {
+                hv = (y - (dw->y + dw->h + 4)) / DD_ITEM_H;
+                if (hv >= NKEEP) hv = -1;
+            }
+            if (hv != dd_hover) { dd_hover = hv; sw_draw(); }
+        }
         break;
     case ButtonRelease:
         sw_drag = -1;

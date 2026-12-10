@@ -240,27 +240,15 @@ static int64_t web_fade_t0;
 #define WEB_SWAY_MS      40
 static int64_t web_done_ms = -1;           /* when the weaving was finished (-1 = not yet) */
 static double  web_cur_amp;                /* how strongly the wind moves the web now, 0..1 */
-/* "Keep the web after the spider leaves": the web stays (and sways); right-click on a thread removes it. For that
- * the web window takes mouse clicks on the threads (a few pixels wide, redrawn with the wind) - everywhere else they
- * still go through to the windows below. Without the setting the window takes no clicks at all. */
-static int     web_kept;                   /* the spider has left, the web stays */
-static int64_t web_drawn_ms, web_shape_ms;
-#define WEB_SHAPE_MS 250
-#define WEB_HIT_HALF 4                     /* the hit area is 9 x 9 pixels around every point of a thread */
-#define WEB_HIT_MAX  4000
-
-static void web_input(int on, int64_t now) /* which part of the web window takes clicks: the threads (on) or nothing */
-{
-    if (!wl.win) return;
-    static XRectangle rc[WEB_HIT_MAX];
-    int n = on ? web_hit_rects(&web, web_cur_d, wl.ox, wl.oy, web_cur_amp > 0.001, WEB_HIT_HALF, rc, WEB_HIT_MAX) : 0;
-    XShapeCombineRectangles(g_dpy, wl.win, ShapeInput, 0, 0, rc, n, ShapeSet, Unsorted);
-    web_shape_ms = now;
-}
+/* "Keep the web after the spider leaves": the web stays (and sways) for g_cfg.keeptime seconds, counted from the moment
+ * the spider leaves it, then it fades away. The next time the spider stops, it weaves a new one as usual. The web
+ * window never takes mouse clicks: they all go through to the windows below. */
+static int     web_kept;                   /* the spider has left, the web stays (for a while) */
+static int64_t web_kept_t0;                /* when the spider left it */
+static int64_t web_drawn_ms;
 
 static void web_teardown(void)             /* forget the web completely (also when the settings change) */
 {
-    web_input(0, 0);
     web_kept = 0;
     if (wl.win && wl.mapped) {
         XUnmapWindow(g_dpy, wl.win);
@@ -307,9 +295,7 @@ static void web_start(void)                /* the spider has stopped moving: bui
     sim.web_d = 0;
     if (!wl.win) {
         layer_create(&wl, w, h);
-        XSelectInput(g_dpy, wl.win, ExposureMask | ButtonPressMask);   /* (a click only arrives while a kept web takes clicks) */
     } else layer_size(&wl, w, h);
-    web_input(0, 0);
     wl.ox = (int)web.x0;
     wl.oy = (int)web.y0;
     XMoveWindow(g_dpy, wl.win, wl.ox, wl.oy);
@@ -338,7 +324,6 @@ static double web_amp_now(int64_t now, double d)   /* how strongly the wind blow
 static void web_fade_start(int64_t now)
 {
     web_kept = 0;
-    web_input(0, now);
     web_fading = 1;
     web_fade_t0 = now;
 }
@@ -358,17 +343,17 @@ static void web_update(int64_t now)       /* once per tick: build / draw / fade 
     } else if (web_live && !web_fading) {  /* the spider has left its web */
         sim.web = NULL;
         if (!web_kept) {
-            if (g_cfg.keepweb) { web_kept = 1; web_input(1, now); }
+            if (g_cfg.keepweb) { web_kept = 1; web_kept_t0 = now; }
             else web_fade_start(now);
         }
     }
     if (web_kept && !web_fading) {         /* it stays: still swaying, until it is removed */
         if (!g_cfg.keepweb) web_fade_start(now);                 /* the setting was switched off */
+        else if (now - web_kept_t0 >= (int64_t)(g_cfg.keeptime * 1000.0)) web_fade_start(now);   /* the time is up */
         else {
             double amp = web_amp_now(now, web_cur_d);
             if (web_shown < 0 || ((amp > 0 || web_cur_amp > 0) && now - web_drawn_ms >= WEB_SWAY_MS))
                 web_render(web_cur_d, 1.0, now, amp);
-            if (now - web_shape_ms >= WEB_SHAPE_MS) web_input(1, now);
         }
     }
     if (web_fading) {
@@ -753,8 +738,6 @@ static void handle_event(XEvent *ev)
         if (ev->xbutton.window == tray.win) {
             if (ev->xbutton.button == Button1) ui_open_settings();
             else if (ev->xbutton.button == Button3) ui_menu_open(ev->xbutton.x_root, ev->xbutton.y_root);
-        } else if (ev->xbutton.window == wl.win && ev->xbutton.button == Button3 && web_kept && !web_fading) {
-            web_fade_start(now_ms());                /* right-click on a thread of a kept web: it fades away */
         }
         break;
     }

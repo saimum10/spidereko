@@ -43,6 +43,7 @@ static const char *USAGE =
     "  -webspeed N              ADVANCE: how fast the spider weaves its web, 0.2..5 (1 = normal, 2 = twice as fast) (default %g)\n"
     "  -webthick N              ADVANCE: thickness of the web thread, 0.05..4 (1 = thick, 0.3 = thin, 0.1 = very thin, 2 = thicker) (default %g)\n"
     "  -webdew N                ADVANCE: dew drops sparkling on the web, 0..100 (0 = none) (default %g)\n"
+    "  -keeptime N              ADVANCE: how many seconds a kept web stays after the spider leaves it, 5..3600 (default %g)\n"
     "  -shadow / -noshadow      soft shadow under the spider (default off)\n"
     "  -hidefs / -nohidefs      hide the spider while a full-screen window (video, game) is in front (default on)\n"
     "  -settings -on -off -reset -stop -toggle -install -uninstall -h\n"
@@ -53,7 +54,7 @@ static const char *USAGE =
 static void usage(FILE *out)
 {
     fprintf(out, USAGE, DEFAULTS.speed, DEFAULTS.idle, DEFAULTS.size, DEFAULTS.lift, DEFAULTS.fg, DEFAULTS.bg,
-            DEFAULTS.accent, DEFAULTS.fps, DEFAULTS.websize, DEFAULTS.webtextsize, DEFAULTS.webspeed, DEFAULTS.webthick, DEFAULTS.webdew);
+            DEFAULTS.accent, DEFAULTS.fps, DEFAULTS.websize, DEFAULTS.webtextsize, DEFAULTS.webspeed, DEFAULTS.webthick, DEFAULTS.webdew, DEFAULTS.keeptime);
 }
 
 static void die_usage(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
@@ -78,7 +79,7 @@ typedef struct {
 static const struct { const char *name; int key; } VALUE_OPTS[] = {
     {"speed", K_SPEED}, {"idle", K_IDLE}, {"size", K_SIZE}, {"lift", K_LIFT},
     {"fg", K_FG}, {"bg", K_BG}, {"accent", K_ACCENT}, {"fps", K_FPS}, {"webtext", K_WEBTEXT},
-    {"websize", K_WEBSIZE}, {"webtextsize", K_WEBTEXTSIZE}, {"webspeed", K_WEBSPEED}, {"webthick", K_WEBTHICK}, {"webdew", K_WEBDEW},
+    {"websize", K_WEBSIZE}, {"webtextsize", K_WEBTEXTSIZE}, {"webspeed", K_WEBSPEED}, {"webthick", K_WEBTHICK}, {"webdew", K_WEBDEW}, {"keeptime", K_KEEPTIME},
 };
 
 static void parse_args(int argc, char **argv, Args *a)

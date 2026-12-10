@@ -502,30 +502,6 @@ cplx web_point(const Web *w, double d)
            I * (w->pt[lo - 1].y + (w->pt[lo].y - w->pt[lo - 1].y) * t);
 }
 
-/* Rectangles along the threads that are spun so far (the first d pixels of the path): the web window takes mouse
- * clicks only there, everywhere else they go through to the windows below. Same polyline as the painted one. */
-int web_hit_rects(const Web *w, double d, double ox, double oy, int swayed, int half, XRectangle *out, int max)
-{
-    if (!w || w->n < 2 || !w->cum || !out || max < 1) return 0;
-    const WPt *p = (swayed && w->sw) ? w->sw : w->pt;
-    double step = fmax((double)half, w->total / (0.8 * max));
-    int n = 0;
-    for (int i = 1; i < w->n; i++) {
-        if (w->cum[i - 1] >= d) break;
-        if (p[i].draw == 0) continue;                /* walked over thread that is already there / not drawn */
-        double x0 = p[i - 1].x, y0 = p[i - 1].y, x1 = p[i].x, y1 = p[i].y;
-        int k = (int)ceil(hypot(x1 - x0, y1 - y0) / step);
-        if (k < 1) k = 1;
-        for (int j = 0; j <= k; j++) {
-            if (n >= max) return n;
-            double cx = x0 + (x1 - x0) * j / k - ox, cy = y0 + (y1 - y0) * j / k - oy;
-            out[n++] = (XRectangle){(short)lround(cx - half), (short)lround(cy - half),
-                                    (unsigned short)(2 * half + 1), (unsigned short)(2 * half + 1)};
-        }
-    }
-    return n;
-}
-
 /* ------------------------------------------------------------------ painting */
 /* The text web: thread spun so far (the first d pixels of the path). alpha < 1 while the web fades away. ox, oy: world
  * position of the canvas top-left. Same look as the spider: a light thread with a darker edge, so it shows on any

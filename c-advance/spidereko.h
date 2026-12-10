@@ -18,7 +18,7 @@ typedef double complex cplx;
 
 /* ------------------------------------------------------------------ settings */
 enum { K_ENABLED, K_SPEED, K_IDLE, K_SIZE, K_LIFT, K_FG, K_BG, K_ACCENT,
-       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_WEBSPEED, K_WEBTHICK, K_WEBDEW, K_COUNT };
+       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_WEBSPEED, K_WEBTHICK, K_WEBDEW, K_KEEPTIME, K_COUNT };
 enum { KIND_BOOL, KIND_NUM, KIND_COLOR, KIND_TEXT };
 
 typedef struct {
@@ -33,7 +33,8 @@ typedef struct {
     double websize;                  /* ADVANCE: scale of the orb web - independent of the spider's size */
     double webtextsize;              /* ADVANCE: scale of the letters of the web text - independent of the spider's size */
     int sway;                        /* ADVANCE: the web / the web text sways in the wind once it is woven */
-    int keepweb;                     /* ADVANCE: the web stays when the spider leaves it (right-click removes it) */
+    int keepweb;                     /* ADVANCE: the web stays when the spider leaves it (for keeptime seconds) */
+    double keeptime;                 /* ADVANCE: how long a kept web stays after the spider leaves it, in seconds (20..300 in the settings) */
     double webspeed;                 /* ADVANCE: how fast the spider weaves (1 = normal, 2 = twice as fast, 0.5 = half as fast) */
     double webthick;                 /* ADVANCE: thickness of the web's thread (0.3 = the thin default, 1 = thick, 0.05 = hair-thin, 2 = twice as thick as 1) */
     double webdew;                   /* ADVANCE: how many dew drops sparkle on the web (0 = none, the default) */
@@ -86,9 +87,6 @@ typedef struct Web {
 } Web;
 
 void web_free(Web *w);
-/* rectangles (window coordinates, 2*half+1 wide) along the threads spun so far - for the web window's input region.
- * swayed: 1 = use the positions of the last frame painted with the wind. Returns how many were written (<= max). */
-int web_hit_rects(const Web *w, double d, double ox, double oy, int swayed, int half, XRectangle *out, int max);
 /* su: the spider's body unit (hanging thread, weaving speed); wu: the orb web's unit; tu: the text letters' unit;
  * max_w / max_h: the widest / tallest the text may be (max_h <= 0: no limit) */
 void web_build(Web *w, cplx origin, double su, double wu, double tu, const char *text, double max_w, double max_h, int below);
