@@ -530,11 +530,20 @@ int web_hit_rects(const Web *w, double d, double ox, double oy, int swayed, int 
 /* The text web: thread spun so far (the first d pixels of the path). alpha < 1 while the web fades away. ox, oy: world
  * position of the canvas top-left. Same look as the spider: a light thread with a darker edge, so it shows on any
  * wallpaper. */
+/* Width of the thread (px) - ONE place, used by the threads and by the dew drops: a drop is always twice as wide as the
+ * thread it sits on, so the thickness slider moves both. draw: 1 / 4 = frame, 3 = spiral (orb web only). */
+static double thread_width(const Web *w, int draw, double thick)
+{
+    double u = w->u;
+    if (w->text) return fmax(0.12, fmax(1.0, 0.17 * u) * thick);
+    return fmax(0.12, ((draw == 3) ? fmax(0.9, 0.13 * u) : fmax(1.0, 0.16 * u)) * thick);
+}
+
 static void paint_text_web(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha, double thick)
 {
     if (!w || w->n < 2 || !w->cum) return;
     double u = w->u;
-    double wt = fmax(0.12, fmax(1.0, 0.17 * u) * thick);  /* thick: the thickness slider (1 = normal); no hidden minimum, so thin really is thin */
+    double wt = thread_width(w, 1, thick);           /* thick: the thickness slider; no hidden minimum, so thin really is thin */
     double rim = 1.6 * fmin(1.0, thick);             /* the dark edge gets thinner together with the thread */
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
@@ -585,7 +594,7 @@ static void paint_orb_web(cairo_t *cr, const Web *w, double d, double ox, double
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     for (int group = 0; group < 2; group++) {        /* 0 = the frame, 1 = the spiral and the hub; the spiral goes on top */
-        double width = fmax(0.12, (group == 0 ? fmax(1.0, 0.16 * u) : fmax(0.9, 0.13 * u)) * thick);   /* thick: the thickness slider */
+        double width = thread_width(w, group == 0 ? 1 : 3, thick);   /* thick: the thickness slider */
         double rim = 1.6 * fmin(1.0, thick);         /* the dark edge gets thinner together with the thread */
         double a = (group == 0 ? 0.95 : 0.90) * alpha;
         double lx = 0, ly = 0, ring = fmax(1.2, 0.3 * u * sqrt(thick));
@@ -639,7 +648,6 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
                       double thick, int dew)
 {
     if (dew <= 0 || !w->dcum || w->dtot <= 0 || w->n < 2) return;
-    double base = fmax(0.3, 0.08 * w->u) * (0.8 + 0.2 * fmin(thick, 2.0));   /* tiny drops: one fifth of the old radius */
     for (int k = 0; k < dew; k++) {
         double s = fmod(0.37 + k * 0.6180339887498949, 1.0) * w->dtot;
         int lo = 1, hi = w->n - 1;
@@ -653,10 +661,17 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
         double f = (s - w->dcum[lo - 1]) / seg;
         double x = w->pt[lo - 1].x + (w->pt[lo].x - w->pt[lo - 1].x) * f - ox;
         double y = w->pt[lo - 1].y + (w->pt[lo].y - w->pt[lo - 1].y) * f - oy;
-        double r = base * (0.65 + 0.7 * hash01((unsigned)k, 2));
+        double r = thread_width(w, w->pt[lo].draw, thick);   /* radius = thread width: the drop is twice as wide as its thread */
         /* the twinkle is slow (one slow swell every 5..12 s) and shallow; only a few drops ever flash a star */
         double tw = sway > 0.001 ? 0.5 + 0.5 * sin(t * (0.5 + 0.7 * hash01((unsigned)k, 3)) + 6.2832 * hash01((unsigned)k, 4)) : 0.6;
 
+        if (r < 1.0) {                               /* tiny drop: a plain soft dot is enough (and cheap with very many drops) */
+            cairo_new_path(cr);
+            cairo_arc(cr, x, y, r, 0, 2 * M_PI);
+            cairo_set_source_rgba(cr, 0.88, 0.95, 1.0, (0.60 + 0.30 * tw) * alpha);
+            cairo_fill(cr);
+            continue;
+        }
         cairo_pattern_t *g = cairo_pattern_create_radial(x - 0.3 * r, y - 0.35 * r, 0.1 * r, x, y, r);
         cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 1.0, 1.0, 0.85 * alpha);
         cairo_pattern_add_color_stop_rgba(g, 0.6, 0.78, 0.90, 1.0, 0.45 * alpha);
@@ -686,7 +701,7 @@ static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy,
     }
 }
 
-#define DEW_PER_STEP 3       /* each step of the "Dew drops" slider adds this many (now smaller) drops */
+#define DEW_PER_STEP 12      /* each step of the "Dew drops" slider adds this many drops (slider 100 = 1200: a dense dew) */
 
 void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha,
                double t, double sway, double thick, int dew)
