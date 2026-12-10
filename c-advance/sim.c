@@ -168,7 +168,9 @@ static void web_step(Sim *s, double dt, cplx look)
     cplx old = s->pos;
     int finished = 1;                                  /* no web at all (nothing sensible to draw) also counts */
     if (s->web && s->web->n > 1) {
-        s->web_d = fmin(s->web_d + s->web->speed * dt, s->web->total);
+        double ws = s->cfg ? s->cfg->webspeed : 1.0;           /* the weaving-speed slider: read every step, so it works live */
+        if (!(ws >= 0.2 && ws <= 5.0)) ws = 1.0;
+        s->web_d = fmin(s->web_d + s->web->speed * ws * dt, s->web->total);
         s->pos = web_point(s->web, s->web_d);
         finished = s->web_d >= s->web->total;
     }

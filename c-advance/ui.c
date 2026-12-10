@@ -164,6 +164,9 @@ static const struct { int key; const char *label; double lo, hi, step; const cha
     {K_FPS, "Smoothness", 10, 120, 1, "%.0f fps"},
     {K_WEBSIZE, "Web size", 0.3, 8, 0.1, "%.1f\xc3\x97"},            /* shown below, with the web settings */
     {K_WEBTEXTSIZE, "Web text size", 0.3, 8, 0.1, "%.1f\xc3\x97"},
+    {K_WEBSPEED, "Web weaving speed", 0.2, 5, 0.1, "%.1f\xc3\x97"},
+    {K_WEBTHICK, "Web thread thickness", 0.3, 4, 0.1, "%.1f\xc3\x97"},
+    {K_WEBDEW, "Dew drops", 0, 100, 1, "%.0f"},
 };
 #define NSL ((int)(sizeof SL / sizeof *SL))
 
@@ -186,7 +189,7 @@ static int sw_layout(void)
     wd_add(WK_CHECK, K_ENABLED, 16, y, SW_W - 32, 24, "Spider on");
     y += 38;
     for (int i = 0; i < NSL; i++) {
-        if (SL[i].key == K_WEBSIZE || SL[i].key == K_WEBTEXTSIZE) continue;
+        if (SL[i].key == K_WEBSIZE || SL[i].key == K_WEBTEXTSIZE || SL[i].key == K_WEBSPEED || SL[i].key == K_WEBTHICK || SL[i].key == K_WEBDEW) continue;
         wd_add(WK_SLIDER, SL[i].key, 170, y, 210, 24, SL[i].label);
         y += 34;
     }
@@ -211,11 +214,19 @@ static int sw_layout(void)
     wd_add(WK_SLIDER, K_WEBSIZE, 170, y, 210, 24, "Web size");
     y += 34;
     wd_add(WK_SLIDER, K_WEBTEXTSIZE, 170, y, 210, 24, "Web text size");
+    y += 34;
+    wd_add(WK_SLIDER, K_WEBSPEED, 170, y, 210, 24, "Web weaving speed");
+    y += 34;
+    wd_add(WK_SLIDER, K_WEBTHICK, 170, y, 210, 24, "Web thread thickness");
+    y += 34;
+    wd_add(WK_SLIDER, K_WEBDEW, 170, y, 210, 24, "Dew drops");
     y += 38;
     wd_add(WK_LABEL, -1, 16, y, 140, 28, "Web text");
     wd_add(WK_TEXT, K_WEBTEXT, 170, y, SW_W - 170 - 16, 28, "");
     y += 30;
     wd_add(WK_HINT, -1, 170, y, 0, 0, "The spider writes this with its web.");
+    y += 16;
+    wd_add(WK_HINT, -1, 170, y, 0, 0, "Shift+Enter = a new line (up to 10 lines, 300 characters).");
     y += 16;
     wd_add(WK_HINT, -1, 170, y, 0, 0, "Empty = an ordinary web. Ctrl+V pastes, Ctrl+U clears.");
     y += 34;
@@ -304,7 +315,14 @@ static void sw_draw(void)
             text(cr, d->x, d->y + 11, d->label, 11, 0, C_EDGE, AL_LEFT);
             break;
         case WK_TEXT: {
-            const char *t = cfg_get_str(&g_cfg, d->key);
+            const char *t0 = cfg_get_str(&g_cfg, d->key);
+            char shown[WEBTEXT_BYTES + 4 * WEBTEXT_LINES + 8], *so = shown;       /* a line break shows as " \xc2\xb6 " in the one-line field */
+            for (const char *c = t0; *c && so + 5 < shown + sizeof shown; c++) {
+                if (*c == '\n') { *so++ = ' '; *so++ = (char)0xC2; *so++ = (char)0xB6; *so++ = ' '; }
+                else *so++ = *c;
+            }
+            *so = 0;
+            const char *t = shown;
             rrect(cr, d->x, d->y, d->w, d->h, 5);
             col(cr, C_WHITE);
             cairo_fill_preserve(cr);
@@ -404,11 +422,15 @@ static void web_text_add(const char *s, size_t len)
         const char *st = s;
         int cp = utf8_next(&s);
         if (cp <= 0) break;                                      /* bad UTF-8 or a 0 byte: stop here */
-        if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || cp == 0x2028 || cp == 0x2029) {
-            if (cp == '\n' || cp == '\t') cp = ' ';               /* a pasted line break becomes a space */
-            else continue;
+        if (cp == 0x2028 || cp == 0x2029) cp = '\n';              /* Unicode line / paragraph separators are line breaks too */
+        if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0)) {
+            if (cp == '\r') continue;                            /* (the \r of a Windows \r\n) */
+            if (cp != '\n') {
+                if (cp != '\t') continue;                        /* other controls are dropped; a tab becomes a space */
+                cp = ' ';
+            }
             if (o + 1 >= sizeof nt) break;
-            nt[o++] = ' ';
+            nt[o++] = (char)cp;                                  /* a line break (typed with Shift+Enter, or pasted) stays one */
             continue;
         }
         size_t l = (size_t)(s - st);
@@ -457,7 +479,7 @@ static void sw_event(XEvent *ev)
             int fmt;
             unsigned long n, left;
             unsigned char *data = NULL;
-            if (XGetWindowProperty(g_dpy, SW.win, a_paste, 0, 256, True, AnyPropertyType, &type, &fmt, &n, &left, &data) == Success && data) {
+            if (XGetWindowProperty(g_dpy, SW.win, a_paste, 0, 1024, True, AnyPropertyType, &type, &fmt, &n, &left, &data) == Success && data) {
                 if (fmt == 8 && sw_focus) web_text_add((const char *)data, n);
                 XFree(data);
             }
@@ -483,6 +505,7 @@ static void sw_event(XEvent *ev)
         if (ctrl && (ks == XK_v || ks == XK_V)) sw_paste(ev->xkey.time);
         else if (ctrl && (ks == XK_u || ks == XK_U)) app_commit_str(K_WEBTEXT, "");
         else if (ks == XK_BackSpace) web_text_backspace();
+        else if ((ks == XK_Return || ks == XK_KP_Enter) && (ev->xkey.state & ShiftMask)) web_text_add("\n", 1);   /* Shift+Enter: a new line */
         else if (ks == XK_Return || ks == XK_KP_Enter) { sw_focus = 0; sw_draw(); }
         else if (!ctrl && n > 0) {
             if (sw_ic) web_text_add(buf, (size_t)n);

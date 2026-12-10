@@ -9,7 +9,8 @@
  *
  * Meaning of WPt.draw (the thread spun while walking TO that point):
  *   0 walk only (over thread that is already there)   1 frame thread (radials, rim)   2 faint guide thread (text)
- *   3 spiral / hub thread (thinner)                   4 anchor thread that ends in a small ring */
+ *   3 spiral / hub thread (thinner)                   4 anchor thread that ends in a small ring
+ *     (the orb web's anchors, and the two threads the web text hangs from) */
 #define _GNU_SOURCE
 #include <pango/pangocairo.h>     /* before spidereko.h: <complex.h> defines a macro called I */
 #include "spidereko.h"
@@ -49,11 +50,13 @@ int utf8_chars(const char *s)
 int text_valid(const char *s)
 {
     if (!s || strlen(s) >= WEBTEXT_BYTES) return 0;
-    int n = 0;
+    int n = 0, lines = 1;
     for (;;) {
         int cp = utf8_next(&s);
         if (cp == 0) return 1;
-        if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || cp == 0x2028 || cp == 0x2029) return 0;   /* controls, line breaks */
+        if (cp == '\n') {                                /* a line break (Shift+Enter) is the one control character allowed */
+            if (++lines > WEBTEXT_LINES) return 0;
+        } else if (cp < 0x20 || (cp >= 0x7f && cp < 0xa0) || cp == 0x2028 || cp == 0x2029) return 0;   /* other controls */
         if (cp < 0) return 0;
         if (++n > WEBTEXT_CHARS) return 0;
     }
@@ -96,7 +99,7 @@ void text_show(cairo_t *cr, const char *s, double size, int bold)           /* b
 
 
 /* ------------------------------------------------------------------ path building */
-#define WEB_MAX_POINTS 60000
+#define WEB_MAX_POINTS 150000
 
 static void wadd(Web *w, double x, double y, int draw)
 {
@@ -117,12 +120,13 @@ void web_free(Web *w)
 {
     free(w->pt);
     free(w->cum);
+    free(w->dcum);
     free(w->sw);
     memset(w, 0, sizeof *w);
 }
 
 /* The orb web, drawn like the silk of spiderekoadvance: the same 13 uneven radials, the outer polygon, an anchor
- * thread (with a little ring at its end) after every third radial, a spiral that sags a little between the radials,
+ * thread (with a little ring at its end) after every second radial, a spiral that sags a little between the radials,
  * and two rings at the hub. Only the ORDER of the work is the old one: the spider walks out along a spoke, across
  * the frame, back along the next spoke ... and only then spins the spiral from the outside in. */
 #define ORB_NR       13                              /* radial threads */
@@ -137,6 +141,13 @@ static double rnd(unsigned *st)
 }
 
 static cplx polar(double r, double a) { return r * (cos(a) + I * sin(a)); }
+
+/* an anchor thread on every second radial (one radial without, one with ...). 13 is odd, so the last radial is left
+ * without one: otherwise two anchors would sit side by side where the ring closes. */
+static int orb_has_anchor(int i)
+{
+    return i % 2 == 0 && i < ORB_NR - 1;
+}
 
 static void orb_anchor(Web *w, cplx tip, cplx end)   /* spin an anchor thread out from a rim point, walk back */
 {
@@ -160,16 +171,16 @@ static void build_orb(Web *w, cplx o, double u)
         len[i] = R * (0.86 + 0.14 * rnd(&st));
         tip[i] = o + polar(len[i], ang[i]);
     }
-    for (int i = 0; i < NR; i += 3) aend[i] = tip[i] + polar((2.1 + 0.6 * rnd(&st)) * u, ang[i]);
+    for (int i = 0; i < NR; i++) if (orb_has_anchor(i)) aend[i] = tip[i] + polar((2.1 + 0.6 * rnd(&st)) * u, ang[i]);
 
     waddz(w, o, 0);
     /* round 1: spoke out, one frame thread, next spoke back to the hub (anchor threads on the way) */
     for (int i = 0; i < NR; i += 2) {
         waddz(w, tip[i], 1);
-        if (i % 3 == 0) orb_anchor(w, tip[i], aend[i]);
+        if (orb_has_anchor(i)) orb_anchor(w, tip[i], aend[i]);
         if (i + 1 < NR) {
             waddz(w, tip[i + 1], 1);
-            if ((i + 1) % 3 == 0) orb_anchor(w, tip[i + 1], aend[i + 1]);
+            if (orb_has_anchor(i + 1)) orb_anchor(w, tip[i + 1], aend[i + 1]);
             waddz(w, o, 1);
         } else {                                     /* the last, odd radial: close the rim, walk home on spoke 0 */
             waddz(w, tip[0], 1);
@@ -213,7 +224,7 @@ static void build_orb(Web *w, cplx o, double u)
 }
 
 /* The text as thread: letter outlines. Returns 0 when nothing could be drawn (empty text, no glyphs). */
-static int build_text(Web *w, cplx o, double su, double tu, const char *text, double max_w, int below)
+static int build_text(Web *w, cplx o, double su, double tu, const char *text, double max_w, double max_h, int below)
 {
     cairo_surface_t *sf = cairo_image_surface_create(CAIRO_FORMAT_A8, 8, 8);
     cairo_t *cr = cairo_create(sf);
@@ -228,6 +239,8 @@ static int build_text(Web *w, cplx o, double su, double tu, const char *text, do
     pango_layout_set_font_description(lay, fd);
     pango_font_description_free(fd);
     pango_layout_set_text(lay, text, -1);
+    pango_layout_set_alignment(lay, PANGO_ALIGN_CENTER);       /* several lines (Shift+Enter): each one centred */
+    pango_layout_set_spacing(lay, 14 * PANGO_SCALE);            /* a little air between the lines */
     PangoAttrList *al = pango_attr_list_new();
     pango_attr_list_insert(al, pango_attr_letter_spacing_new(5 * PANGO_SCALE));
     pango_layout_set_attributes(lay, al);
@@ -250,6 +263,7 @@ static int build_text(Web *w, cplx o, double su, double tu, const char *text, do
     }
     double s = 8.0 * tu / 100.0;                     /* letter size: 8 body units of the TEXT scale (own setting) */
     if ((ex1 - ex0) * s > max_w) s = max_w / (ex1 - ex0);
+    if (max_h > 0 && (ey1 - ey0) * s > max_h) s = max_h / (ey1 - ey0);   /* many lines: shrink to fit the screen */
     double tx = creal(o) - (ex0 + ex1) / 2 * s;
     double ty = below ? cimag(o) + 8.0 * su - ey0 * s : cimag(o) - 8.0 * su - ey1 * s;
     double ax = creal(o), ay = below ? cimag(o) + 8.0 * su : cimag(o) - 8.0 * su;   /* where the hanging thread is fixed */
@@ -257,18 +271,44 @@ static int build_text(Web *w, cplx o, double su, double tu, const char *text, do
     waddz(w, o, 0);
     wadd(w, ax, ay, 1);                              /* climb up (or down) to the text, spinning the hanging thread */
     cairo_path_t *path = cairo_copy_path_flat(cr);
+    /* The text also hangs from two more threads, one at each end: they start at the points of the letters nearest to
+     * the top-left and top-right corners, lead up and a little outwards, and are fastened there (a small ring at the
+     * end, like the anchor threads of the orb web). The spider spins each one while it walks along the outline. */
+    int hang_at[2] = {-1, -1}, np = 0;
+    double hang_d[2] = {1e300, 1e300}, hang_cx[2] = {ex0, ex1};
+    for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
+        cairo_path_data_t *d = &path->data[i];
+        if (d->header.type != CAIRO_PATH_MOVE_TO && d->header.type != CAIRO_PATH_LINE_TO) continue;
+        for (int c = 0; c < 2; c++) {
+            double dx = d[1].point.x - hang_cx[c], dy = d[1].point.y - ey0, dd = dx * dx + dy * dy;
+            if (dd < hang_d[c]) { hang_d[c] = dd; hang_at[c] = np; }
+        }
+        np++;
+    }
+    double th = (ey1 - ey0) * s;                     /* how far up the threads may go: not off the top of the screen */
+    double hang_len = below ? fmin(6.0 * tu, 7.0 * su)
+                            : fmin(6.0 * tu, fmax(2.0 * su, (max_h > 0 ? max_h - th : 1e9) + 4.0 * su));
+    np = 0;
     double fx = 0, fy = 0;
     for (int i = 0; i < path->num_data; i += path->data[i].header.length) {
         cairo_path_data_t *d = &path->data[i];
         switch (d->header.type) {
         case CAIRO_PATH_MOVE_TO:
-            fx = d[1].point.x * s + tx;
-            fy = d[1].point.y * s + ty;
-            wadd(w, fx, fy, 2);                      /* a faint guide thread to the next letter */
+        case CAIRO_PATH_LINE_TO: {
+            double px = d[1].point.x * s + tx, py = d[1].point.y * s + ty;
+            if (d->header.type == CAIRO_PATH_MOVE_TO) {
+                fx = px;
+                fy = py;
+                wadd(w, px, py, 2);                  /* a faint guide thread to the next letter */
+            } else wadd(w, px, py, 1);
+            for (int c = 0; c < 2; c++)
+                if (np == hang_at[c]) {              /* spin a hanging thread up from here, walk back down */
+                    wadd(w, px + (c ? 0.45 : -0.45) * hang_len, py - hang_len, 4);
+                    wadd(w, px, py, 0);
+                }
+            np++;
             break;
-        case CAIRO_PATH_LINE_TO:
-            wadd(w, d[1].point.x * s + tx, d[1].point.y * s + ty, 1);
-            break;
+        }
         case CAIRO_PATH_CLOSE_PATH:
             wadd(w, fx, fy, 1);
             break;
@@ -298,6 +338,22 @@ static void finish(Web *w, cplx o, double su)
         if (w->pt[i].y > y1) y1 = w->pt[i].y;
     }
     w->total = w->n ? w->cum[w->n - 1] : 0;
+    /* dew: it can hang on the frame / spiral threads (orb) or on the letter outlines (text), but not on the hub rings,
+     * the anchor threads or the guide threads. dcum[] is cum[] counting only those pieces, so a drop is found by one
+     * binary search - and a drop keeps its place for ever (it is a pure function of its number). */
+    w->dcum = malloc((size_t)(w->n ? w->n : 1) * sizeof *w->dcum);
+    w->dtot = 0;
+    if (w->dcum) {
+        double hub = w->text ? 0.0 : 3.2 * w->u;
+        w->dcum[0] = 0;
+        for (int i = 1; i < w->n; i++) {
+            int dr = w->pt[i].draw;
+            double mx = (w->pt[i].x + w->pt[i - 1].x) / 2 - creal(o), my = (w->pt[i].y + w->pt[i - 1].y) / 2 - cimag(o);
+            int ok = (dr == 1 || dr == 3) && hypot(mx, my) > hub;
+            w->dcum[i] = w->dcum[i - 1] + (ok ? hypot(w->pt[i].x - w->pt[i - 1].x, w->pt[i].y - w->pt[i - 1].y) : 0.0);
+        }
+        w->dtot = w->dcum[w->n - 1];
+    }
     w->hx = creal(o); w->hy = cimag(o); w->su = su;
     w->sw = malloc((size_t)(w->n ? w->n : 1) * sizeof *w->sw);   /* NULL is fine: the web then simply does not sway */
     w->speed = fmax(45.0 * su, w->total / 14.0);      /* never longer than about 14 seconds of work */
@@ -336,6 +392,10 @@ static void sway_all(const Web *w, double t, double k)
         double reach = 8.0 * w->su, lag = 30.0 * w->u;
         for (int i = 0; i < w->n; i++) {
             double x = w->pt[i].x, y = w->pt[i].y, rx = x - w->hx, ry = y - w->hy;
+            if (w->pt[i].draw == 4) {                                                    /* the ends of the two hanging threads are fastened */
+                w->sw[i] = w->pt[i];
+                continue;
+            }
             double q = fmin(1.0, hypot(rx, ry) / reach), h = q * q * (3.0 - 2.0 * q);   /* 0 at the spider */
             double tau = t - rx / lag;                                                   /* the ripple runs along the text */
             double dx = A * gust * h * (0.35 + 0.65 * wind_wave(tau) + 0.12 * sin(5.1 * tau + ry * 0.11));
@@ -363,10 +423,10 @@ static void sway_all(const Web *w, double t, double k)
 
 /* origin: where the spider hangs; su / wu / tu: body units of the spider, of the orb web and of the text letters
  * (three independent settings); max_w: widest text allowed; below: write the text under the spider */
-void web_build(Web *w, cplx origin, double su, double wu, double tu, const char *text, double max_w, int below)
+void web_build(Web *w, cplx origin, double su, double wu, double tu, const char *text, double max_w, double max_h, int below)
 {
     web_free(w);
-    if (text && *text && build_text(w, origin, su, tu, text, max_w, below)) {
+    if (text && *text && build_text(w, origin, su, tu, text, max_w, max_h, below)) {
         w->text = 1;
         w->u = tu;
         w->swa = SWAY_TEXT_AMP * tu;
@@ -423,29 +483,38 @@ int web_hit_rects(const Web *w, double d, double ox, double oy, int swayed, int 
 /* The text web: thread spun so far (the first d pixels of the path). alpha < 1 while the web fades away. ox, oy: world
  * position of the canvas top-left. Same look as the spider: a light thread with a darker edge, so it shows on any
  * wallpaper. */
-static void paint_text_web(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha)
+static void paint_text_web(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha, double thick)
 {
     if (!w || w->n < 2 || !w->cum) return;
     double u = w->u;
-    double wt = fmax(1.0, 0.17 * u);
+    double wt = fmax(0.5, fmax(1.0, 0.17 * u) * thick);   /* thick: the thickness slider (1 = normal) */
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
+    double ring = fmax(1.2, 0.3 * u * sqrt(thick));  /* the little ring at the fastened end of a hanging thread */
     for (int pass = 0; pass < 3; pass++) {           /* 0 = dark edge, 1 = light thread, 2 = faint guide threads */
-        int want = pass == 2 ? 2 : 1, any = 0, have = 0;
+        int any = 0, have = 0;
         double lx = 0, ly = 0;
         cairo_new_path(cr);
         for (int i = 1; i < w->n; i++) {
             if (w->cum[i - 1] >= d) break;
-            if (w->pt[i].draw != want) continue;
+            int dr = w->pt[i].draw;
+            if (pass == 2 ? dr != 2 : (dr != 1 && dr != 4)) continue;
             double x0 = w->pt[i - 1].x, y0 = w->pt[i - 1].y, x1 = w->pt[i].x, y1 = w->pt[i].y;
+            int reached = 1;
             if (w->cum[i] > d) {
                 double t = (d - w->cum[i - 1]) / (w->cum[i] - w->cum[i - 1]);
                 x1 = x0 + (x1 - x0) * t;
                 y1 = y0 + (y1 - y0) * t;
+                reached = 0;
             }
             if (!have || fabs(lx - x0) > 1e-6 || fabs(ly - y0) > 1e-6) cairo_move_to(cr, x0 - ox, y0 - oy);
             cairo_line_to(cr, x1 - ox, y1 - oy);
             lx = x1; ly = y1; have = 1; any = 1;
+            if (reached && dr == 4) {                /* fastened: a little ring at its end */
+                cairo_new_sub_path(cr);
+                cairo_arc(cr, x1 - ox, y1 - oy, ring, 0, 2 * M_PI);
+                have = 0;
+            }
         }
         if (!any) continue;
         if (pass == 0) { cairo_set_source_rgba(cr, pal->fg.r, pal->fg.g, pal->fg.b, 0.55 * alpha); cairo_set_line_width(cr, wt + 1.6); }
@@ -462,15 +531,15 @@ static int orb_group_has(int group, int draw)
     return group == 0 ? (draw == 1 || draw == 4) : draw == 3;
 }
 
-static void paint_orb_web(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha)
+static void paint_orb_web(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha, double thick)
 {
     double u = w->u;
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
     for (int group = 0; group < 2; group++) {        /* 0 = the frame, 1 = the spiral and the hub; the spiral goes on top */
-        double width = group == 0 ? fmax(1.0, 0.16 * u) : fmax(0.9, 0.13 * u);
+        double width = fmax(0.5, (group == 0 ? fmax(1.0, 0.16 * u) : fmax(0.9, 0.13 * u)) * thick);   /* thick: the thickness slider */
         double a = (group == 0 ? 0.95 : 0.90) * alpha;
-        double lx = 0, ly = 0, ring = fmax(1.2, 0.3 * u);
+        double lx = 0, ly = 0, ring = fmax(1.2, 0.3 * u * sqrt(thick));
         int any = 0, have = 0;
         cairo_new_path(cr);
         for (int i = 1; i < w->n; i++) {
@@ -503,9 +572,74 @@ static void paint_orb_web(cairo_t *cr, const Web *w, double d, double ox, double
     }
 }
 
-void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha,
-               double t, double sway)
+/* Dew drops. Drop k sits at a fixed place along the dewable thread (golden-ratio spacing: evenly spread, and the
+ * drops of a smaller count are always a subset of a bigger one). It is painted on the (swayed) path, so it moves with
+ * the wind; once the web is moving, its highlight twinkles. A drop shows up when the spider has spun its thread. */
+static unsigned mix32(unsigned x)
 {
+    x ^= x >> 16; x *= 0x7feb352dU; x ^= x >> 15; x *= 0x846ca68bU; x ^= x >> 16;
+    return x;
+}
+
+static double hash01(unsigned k, unsigned salt)
+{
+    return mix32(k * 2654435761u + salt * 40503u + 1u) / 4294967296.0;
+}
+
+static void paint_dew(cairo_t *cr, const Web *w, double d, double ox, double oy, double alpha, double t, double sway,
+                      double thick, int dew)
+{
+    if (dew <= 0 || !w->dcum || w->dtot <= 0 || w->n < 2) return;
+    double base = fmax(1.5, 0.4 * w->u) * (0.8 + 0.2 * thick);
+    for (int k = 0; k < dew; k++) {
+        double s = fmod(0.37 + k * 0.6180339887498949, 1.0) * w->dtot;
+        int lo = 1, hi = w->n - 1;
+        while (lo < hi) {                            /* first piece that reaches s */
+            int mid = (lo + hi) / 2;
+            if (w->dcum[mid] >= s) hi = mid;
+            else lo = mid + 1;
+        }
+        double seg = w->dcum[lo] - w->dcum[lo - 1];
+        if (seg <= 0 || w->cum[lo] > d) continue;    /* (not on a dewable piece) / the thread is not spun yet */
+        double f = (s - w->dcum[lo - 1]) / seg;
+        double x = w->pt[lo - 1].x + (w->pt[lo].x - w->pt[lo - 1].x) * f - ox;
+        double y = w->pt[lo - 1].y + (w->pt[lo].y - w->pt[lo - 1].y) * f - oy;
+        double r = base * (0.65 + 0.7 * hash01((unsigned)k, 2));
+        double tw = sway > 0.001 ? 0.5 + 0.5 * sin(t * (1.5 + 2.5 * hash01((unsigned)k, 3)) + 6.2832 * hash01((unsigned)k, 4)) : 0.6;
+
+        cairo_pattern_t *g = cairo_pattern_create_radial(x - 0.3 * r, y - 0.35 * r, 0.1 * r, x, y, r);
+        cairo_pattern_add_color_stop_rgba(g, 0.0, 1.0, 1.0, 1.0, 0.85 * alpha);
+        cairo_pattern_add_color_stop_rgba(g, 0.6, 0.78, 0.90, 1.0, 0.45 * alpha);
+        cairo_pattern_add_color_stop_rgba(g, 1.0, 0.45, 0.65, 0.90, 0.55 * alpha);
+        cairo_new_path(cr);
+        cairo_arc(cr, x, y, r, 0, 2 * M_PI);
+        cairo_set_source(cr, g);
+        cairo_fill_preserve(cr);
+        cairo_pattern_destroy(g);
+        cairo_set_source_rgba(cr, 0.12, 0.20, 0.35, 0.5 * alpha);
+        cairo_set_line_width(cr, fmax(0.6, 0.14 * r));
+        cairo_stroke(cr);
+
+        double hx = x - 0.32 * r, hy = y - 0.36 * r;                     /* the highlight: it twinkles */
+        cairo_set_source_rgba(cr, 1, 1, 1, (0.45 + 0.55 * tw) * alpha);
+        cairo_new_path(cr);
+        cairo_arc(cr, hx, hy, 0.26 * r, 0, 2 * M_PI);
+        cairo_fill(cr);
+        if (sway > 0.001 && tw > 0.93) {                                 /* ... and now and then a little star */
+            double l = r * (1.0 + 1.4 * (tw - 0.93) / 0.07);
+            cairo_set_source_rgba(cr, 1, 1, 1, 0.85 * alpha);
+            cairo_set_line_width(cr, 0.8);
+            cairo_move_to(cr, hx - l, hy); cairo_line_to(cr, hx + l, hy);
+            cairo_move_to(cr, hx, hy - l); cairo_line_to(cr, hx, hy + l);
+            cairo_stroke(cr);
+        }
+    }
+}
+
+void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const Palette *pal, double alpha,
+               double t, double sway, double thick, int dew)
+{
+    if (!(thick >= 0.3 && thick <= 4.0)) thick = 1.0;
     if (!w || w->n < 2 || !w->cum) return;
     Web moved;
     if (sway > 0.001 && w->sw && w->swa > 0) {       /* the wind: paint a swayed copy of the path (cum[] stays valid) */
@@ -514,6 +648,7 @@ void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const 
         moved.pt = w->sw;
         w = &moved;
     }
-    if (w->text) paint_text_web(cr, w, d, ox, oy, pal, alpha);
-    else paint_orb_web(cr, w, d, ox, oy, pal, alpha);
+    if (w->text) paint_text_web(cr, w, d, ox, oy, pal, alpha, thick);
+    else paint_orb_web(cr, w, d, ox, oy, pal, alpha, thick);
+    paint_dew(cr, w, d, ox, oy, alpha, t, sway, thick, dew);
 }

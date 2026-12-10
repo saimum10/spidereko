@@ -16,18 +16,18 @@ const Cfg DEFAULTS = {
     .enabled = 1, .speed = 420.0, .idle = 2.5, .size = 1.0, .lift = 0.0,
     .fg = "#16161c", .bg = "#9a9aae", .accent = "#1827e5",
     .fps = 30, .tofocus = 0, .shadow = 0, .hidefs = 1, .web = 0, .webtext = "",
-    .websize = 1.0, .webtextsize = 1.0, .sway = 1, .keepweb = 0,
+    .websize = 1.0, .webtextsize = 1.0, .sway = 1, .keepweb = 0, .webspeed = 1.0, .webthick = 1.0, .webdew = 0.0,
 };
 
 const char *const KEY_NAME[K_COUNT] = {
     "enabled", "speed", "idle", "size", "lift", "fg", "bg", "accent", "fps", "tofocus", "shadow", "hidefs",
-    "web", "webtext", "websize", "webtextsize", "sway", "keepweb",
+    "web", "webtext", "websize", "webtextsize", "sway", "keepweb", "webspeed", "webthick", "webdew",
 };
 
 static const double LIMITS[K_COUNT][2] = {
     [K_SPEED] = {10, 10000}, [K_IDLE] = {0, 3600}, [K_SIZE] = {0.3, 8},
     [K_LIFT] = {-100, 100}, [K_FPS] = {5, 240},
-    [K_WEBSIZE] = {0.3, 8}, [K_WEBTEXTSIZE] = {0.3, 8},
+    [K_WEBSIZE] = {0.3, 8}, [K_WEBTEXTSIZE] = {0.3, 8}, [K_WEBSPEED] = {0.2, 5}, [K_WEBTHICK] = {0.3, 4}, [K_WEBDEW] = {0, 100},
 };
 
 int key_kind(int key)
@@ -63,6 +63,9 @@ double cfg_get_num(const Cfg *c, int key)
     case K_KEEPWEB: return c->keepweb;
     case K_WEBSIZE: return c->websize;
     case K_WEBTEXTSIZE: return c->webtextsize;
+    case K_WEBSPEED: return c->webspeed;
+    case K_WEBTHICK: return c->webthick;
+    case K_WEBDEW: return c->webdew;
     }
     return 0;
 }
@@ -110,6 +113,9 @@ int cfg_set_num(Cfg *c, int key, double v, char *err, size_t en)
     case K_FPS: c->fps = (int)v; break;
     case K_WEBSIZE: c->websize = v; break;
     case K_WEBTEXTSIZE: c->webtextsize = v; break;
+    case K_WEBSPEED: c->webspeed = v; break;
+    case K_WEBTHICK: c->webthick = v; break;
+    case K_WEBDEW: c->webdew = v; break;
     }
     return 0;
 }
@@ -237,7 +243,7 @@ const char *config_path(void)
 }
 
 enum { JV_NONE, JV_BOOL, JV_NUM, JV_STR };
-typedef struct { int type; double num; char str[256]; } JVal;
+typedef struct { int type; double num; char str[2 * WEBTEXT_BYTES + 8]; } JVal;   /* room for a long, multi-line web text */
 
 static void skip_ws(const char **p)
 {
@@ -250,7 +256,7 @@ static int read_string(const char **pp, char *out, size_t n)   /* *pp is just af
     size_t i = 0;
     while (*p && *p != '"') {
         char c = *p++;
-        if (c == '\\' && *p) c = *p++;
+        if (c == '\\' && *p) { c = *p++; if (c == 'n') c = '\n'; }
         if (i + 1 < n) out[i++] = c;
     }
     if (*p != '"') return 0;
@@ -352,7 +358,7 @@ static int mkdir_p(const char *path)
 int cfg_save(const Cfg *c)
 {
     const char *path = config_path();
-    char dir[1024], tmp[1100], a[40], b[40], d[40], e[40], ws[40], wts[40], esc[2 * WEBTEXT_BYTES], *eo = esc;
+    char dir[1024], tmp[1100], a[40], b[40], d[40], e[40], ws[40], wts[40], wsp[40], wth[40], wdw[40], esc[2 * WEBTEXT_BYTES], *eo = esc;
     snprintf(dir, sizeof dir, "%s", path);
     char *slash = strrchr(dir, '/');
     if (slash) { *slash = 0; if (mkdir_p(dir)) return -1; }
@@ -360,6 +366,7 @@ int cfg_save(const Cfg *c)
     FILE *f = fopen(tmp, "w");
     if (!f) return -1;
     for (const char *t = c->webtext; *t && eo < esc + sizeof esc - 2; t++) {      /* JSON string: escape " and \ */
+        if (*t == '\n') { *eo++ = '\\'; *eo++ = 'n'; continue; }                 /* a line break of the web text */
         if (*t == '"' || *t == '\\') *eo++ = '\\';
         *eo++ = *t;
     }
@@ -370,14 +377,17 @@ int cfg_save(const Cfg *c)
     fmt_double(e, sizeof e, c->lift);
     fmt_double(ws, sizeof ws, c->websize);
     fmt_double(wts, sizeof wts, c->webtextsize);
+    fmt_double(wsp, sizeof wsp, c->webspeed);
+    fmt_double(wth, sizeof wth, c->webthick);
+    fmt_double(wdw, sizeof wdw, c->webdew);
     fprintf(f,
             "{\n"
             "  \"enabled\": %s,\n  \"speed\": %s,\n  \"idle\": %s,\n  \"size\": %s,\n  \"lift\": %s,\n"
             "  \"fg\": \"%s\",\n  \"bg\": \"%s\",\n  \"accent\": \"%s\",\n  \"fps\": %d,\n"
-            "  \"tofocus\": %s,\n  \"shadow\": %s,\n  \"hidefs\": %s,\n  \"web\": %s,\n  \"webtext\": \"%s\",\n  \"websize\": %s,\n  \"webtextsize\": %s,\n  \"sway\": %s,\n  \"keepweb\": %s\n}\n",
+            "  \"tofocus\": %s,\n  \"shadow\": %s,\n  \"hidefs\": %s,\n  \"web\": %s,\n  \"webtext\": \"%s\",\n  \"websize\": %s,\n  \"webtextsize\": %s,\n  \"sway\": %s,\n  \"keepweb\": %s,\n  \"webspeed\": %s,\n  \"webthick\": %s,\n  \"webdew\": %s\n}\n",
             c->enabled ? "true" : "false", a, b, d, e, c->fg, c->bg, c->accent, c->fps,
             c->tofocus ? "true" : "false", c->shadow ? "true" : "false", c->hidefs ? "true" : "false",
-            c->web ? "true" : "false", esc, ws, wts, c->sway ? "true" : "false", c->keepweb ? "true" : "false");
+            c->web ? "true" : "false", esc, ws, wts, c->sway ? "true" : "false", c->keepweb ? "true" : "false", wsp, wth, wdw);
     int bad = ferror(f);
     if (fclose(f)) bad = 1;
     if (bad || rename(tmp, path)) {                         /* atomic: a reader never sees half a file */

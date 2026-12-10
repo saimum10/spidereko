@@ -10,14 +10,15 @@
 #include <X11/Xlib.h>
 
 #define APP_NAME "spidereko-advance"
-#define WEBTEXT_BYTES 192     /* room for the web text (UTF-8, with the terminating 0; Bengali = 3 bytes per character) */
-#define WEBTEXT_CHARS 60      /* ... but at most this many characters (Unicode code points)                    */
+#define WEBTEXT_BYTES 960     /* room for the web text (UTF-8, with the terminating 0; Bengali = 3 bytes per character) */
+#define WEBTEXT_CHARS 300     /* ... but at most this many characters (Unicode code points; a line break counts as one) */
+#define WEBTEXT_LINES 10      /* ... and at most this many lines (Shift+Enter starts a new line)                        */
 
 typedef double complex cplx;
 
 /* ------------------------------------------------------------------ settings */
 enum { K_ENABLED, K_SPEED, K_IDLE, K_SIZE, K_LIFT, K_FG, K_BG, K_ACCENT,
-       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_COUNT };
+       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_WEBSPEED, K_WEBTHICK, K_WEBDEW, K_COUNT };
 enum { KIND_BOOL, KIND_NUM, KIND_COLOR, KIND_TEXT };
 
 typedef struct {
@@ -33,6 +34,9 @@ typedef struct {
     double webtextsize;              /* ADVANCE: scale of the letters of the web text - independent of the spider's size */
     int sway;                        /* ADVANCE: the web / the web text sways in the wind once it is woven */
     int keepweb;                     /* ADVANCE: the web stays when the spider leaves it (right-click removes it) */
+    double webspeed;                 /* ADVANCE: how fast the spider weaves (1 = normal, 2 = twice as fast, 0.5 = half as fast) */
+    double webthick;                 /* ADVANCE: thickness of the web's thread (1 = normal, 0.5 = thinner, 2 = twice as thick) */
+    double webdew;                   /* ADVANCE: how many dew drops sparkle on the web (0 = none, the default) */
 } Cfg;
 
 typedef struct { double r, g, b, a; } Rgba;
@@ -70,6 +74,7 @@ typedef struct { double x, y; int draw; } WPt;   /* draw: 0 walk, 1 frame thread
 typedef struct Web {
     WPt *pt;
     double *cum;                     /* path length up to each point */
+    double *dcum, dtot;              /* the same, but counting only the threads dew can hang on (see finish()) */
     int n, cap;
     double total, speed;             /* whole path length; walking speed while weaving (px/s) */
     double x0, y0, x1, y1;           /* bounding box in screen coordinates (includes the hanging spider) */
@@ -84,12 +89,13 @@ void web_free(Web *w);
 /* rectangles (window coordinates, 2*half+1 wide) along the threads spun so far - for the web window's input region.
  * swayed: 1 = use the positions of the last frame painted with the wind. Returns how many were written (<= max). */
 int web_hit_rects(const Web *w, double d, double ox, double oy, int swayed, int half, XRectangle *out, int max);
-/* su: the spider's body unit (hanging thread, weaving speed); wu: the orb web's unit; tu: the text letters' unit */
-void web_build(Web *w, cplx origin, double su, double wu, double tu, const char *text, double max_w, int below);
+/* su: the spider's body unit (hanging thread, weaving speed); wu: the orb web's unit; tu: the text letters' unit;
+ * max_w / max_h: the widest / tallest the text may be (max_h <= 0: no limit) */
+void web_build(Web *w, cplx origin, double su, double wu, double tu, const char *text, double max_w, double max_h, int below);
 cplx web_point(const Web *w, double d);
 /* t: seconds (any origin) - the wind; sway: 0..1, how strongly the wind moves the web (0 = still, e.g. while it is being woven) */
 void web_paint(cairo_t *cr, const Web *w, double d, double ox, double oy, const struct Palette *pal, double alpha,
-               double t, double sway);
+               double t, double sway, double thick, int dew);
 
 /* ------------------------------------------------------------------ simulation */
 enum { CHASE, SLEEP, WEB };

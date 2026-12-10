@@ -37,9 +37,12 @@ static const char *USAGE =
     "  -fps N       animation frame rate (default %d; the lower, the lighter)\n"
     "  -tofocus / -notofocus    chase the focused window / the pointer\n"
     "  -web / -noweb            ADVANCE: weave a web (or write the web text), hang in it and fall asleep there (default off)\n"
-    "  -webtext TEXT            ADVANCE: the spider writes TEXT with its web (\"\" = an ordinary web)\n"
+    "  -webtext TEXT            ADVANCE: the spider writes TEXT with its web (\"\" = an ordinary web); write \\n for a new line\n"
     "  -websize N               ADVANCE: scale of the web itself, 0.3..8, independent of -size (default %g)\n"
     "  -webtextsize N           ADVANCE: scale of the web text letters, 0.3..8, independent of -size (default %g)\n"
+    "  -webspeed N              ADVANCE: how fast the spider weaves its web, 0.2..5 (1 = normal, 2 = twice as fast) (default %g)\n"
+    "  -webthick N              ADVANCE: thickness of the web thread, 0.3..4 (1 = normal, 0.5 = thinner, 2 = thicker) (default %g)\n"
+    "  -webdew N                ADVANCE: dew drops sparkling on the web, 0..100 (0 = none) (default %g)\n"
     "  -shadow / -noshadow      soft shadow under the spider (default off)\n"
     "  -hidefs / -nohidefs      hide the spider while a full-screen window (video, game) is in front (default on)\n"
     "  -settings -on -off -reset -stop -toggle -install -uninstall -h\n"
@@ -50,7 +53,7 @@ static const char *USAGE =
 static void usage(FILE *out)
 {
     fprintf(out, USAGE, DEFAULTS.speed, DEFAULTS.idle, DEFAULTS.size, DEFAULTS.lift, DEFAULTS.fg, DEFAULTS.bg,
-            DEFAULTS.accent, DEFAULTS.fps, DEFAULTS.websize, DEFAULTS.webtextsize);
+            DEFAULTS.accent, DEFAULTS.fps, DEFAULTS.websize, DEFAULTS.webtextsize, DEFAULTS.webspeed, DEFAULTS.webthick, DEFAULTS.webdew);
 }
 
 static void die_usage(const char *fmt, ...) __attribute__((noreturn, format(printf, 1, 2)));
@@ -75,7 +78,7 @@ typedef struct {
 static const struct { const char *name; int key; } VALUE_OPTS[] = {
     {"speed", K_SPEED}, {"idle", K_IDLE}, {"size", K_SIZE}, {"lift", K_LIFT},
     {"fg", K_FG}, {"bg", K_BG}, {"accent", K_ACCENT}, {"fps", K_FPS}, {"webtext", K_WEBTEXT},
-    {"websize", K_WEBSIZE}, {"webtextsize", K_WEBTEXTSIZE},
+    {"websize", K_WEBSIZE}, {"webtextsize", K_WEBTEXTSIZE}, {"webspeed", K_WEBSPEED}, {"webthick", K_WEBTHICK}, {"webdew", K_WEBDEW},
 };
 
 static void parse_args(int argc, char **argv, Args *a)
@@ -116,6 +119,16 @@ static void parse_args(int argc, char **argv, Args *a)
             char err[96];
             int bad;
             if (key_kind(key) == KIND_COLOR || key_kind(key) == KIND_TEXT) {
+                char conv[WEBTEXT_BYTES];
+                if (key == K_WEBTEXT) {                 /* "line one\nline two": the two characters \n are a line break */
+                    size_t o = 0;
+                    for (const char *c = val; *c && o + 1 < sizeof conv; c++) {
+                        if (c[0] == '\\' && c[1] == 'n') { conv[o++] = '\n'; c++; }
+                        else conv[o++] = *c;
+                    }
+                    conv[o] = 0;
+                    val = conv;
+                }
                 bad = cfg_set_str(&a->vals, key, val, err, sizeof err);
                 if (bad) die_usage("argument -%s: '%s' %s", name, val, err);
             } else {

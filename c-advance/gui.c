@@ -278,7 +278,7 @@ static void web_render(double d, double alpha, int64_t now, double amp)
 {
     if (!wl.win || !wl.mapped) return;
     layer_clear(&wl);
-    web_paint(wl.icr, &web, d, wl.ox, wl.oy, &pal, alpha, (double)(now % 1000000000) / 1000.0, amp);
+    web_paint(wl.icr, &web, d, wl.ox, wl.oy, &pal, alpha, (double)(now % 1000000000) / 1000.0, amp, g_cfg.webthick, (int)(g_cfg.webdew + 0.5));
     layer_flush(&wl);
     web_shown = web_cur_d = d;
     web_cur_a = alpha;
@@ -291,8 +291,13 @@ static void web_start(void)                /* the spider has stopped moving: bui
     int mx, my, mw, mh;
     app_monitor_at((int)creal(sim.web_origin), (int)cimag(sim.web_origin), &mx, &my, &mw, &mh);
     double wu = 5.0 * g_cfg.websize, tu = 5.0 * g_cfg.webtextsize;   /* the web and its text have their own size settings */
-    int below = cimag(sim.web_origin) - my < fmax(20.0 * sim.u, 12.0 * sim.u + 8.0 * tu);   /* too near the top edge: write under the spider */
-    web_build(&web, sim.web_origin, sim.u, wu, tu, g_cfg.webtext, 0.92 * mw, below);
+    int nl = 1;                                /* lines of the web text: Shift+Enter makes more */
+    for (const char *c = g_cfg.webtext; *c; c++) if (*c == '\n') nl++;
+    double text_h = 8.0 * tu * (1.0 + 1.45 * (nl - 1));                       /* the letters are 8 body units high, + 1.45 per extra line */
+    double room_up = cimag(sim.web_origin) - my - 12.0 * sim.u;               /* room above the spider / under it, minus the hanging thread */
+    double room_down = (my + mh) - cimag(sim.web_origin) - 12.0 * sim.u;
+    int below = room_up < fmax(8.0 * sim.u, text_h) && room_down > room_up;   /* too near the top edge: write under the spider */
+    web_build(&web, sim.web_origin, sim.u, wu, tu, g_cfg.webtext, 0.92 * mw, fmax(below ? room_down : room_up, 8.0 * sim.u), below);
     int w = (int)(web.x1 - web.x0), h = (int)(web.y1 - web.y0);
     if (web.n < 2 || w < 1 || h < 1 || w > 8192 || h > 8192) {  /* nothing sensible to draw: just hang there */
         web_free(&web);
