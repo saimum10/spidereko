@@ -19,6 +19,7 @@ Usage (oneko-style options; single or double dash both work):
     spidereko -notofocus           chase the pointer again
     spidereko -off / -on           hide / show the spider (the program keeps running)
     spidereko -shadow / -noshadow  soft shadow under the spider (default off - it costs a little CPU)
+    spidereko -hidefs / -nohidefs  hide the spider while a full-screen window (video, game) is in front (default on)
     spidereko -fps 30              animation frame rate (default 30; the lower, the lighter)
     spidereko -reset               back to the default settings
     spidereko -stop                stop the running spider
@@ -182,7 +183,7 @@ def running_pid():
 
 DEFAULTS = {"enabled": True, "speed": 420.0, "idle": 2.5, "size": 1.0, "lift": 0.0,
             "fg": "#16161c", "bg": "#9a9aae", "accent": "#e45cc0", "fps": 30, "tofocus": False,
-            "shadow": False}
+            "shadow": False, "hidefs": True}
 LIMITS = {"speed": (10.0, 10000.0), "idle": (0.0, 3600.0), "size": (0.3, 8.0), "lift": (-100.0, 100.0),
           "fps": (5, 240)}
 _HEX_COLOR = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$")
@@ -889,6 +890,127 @@ SLIDER_ROWS = [
 COLOR_ROWS = [("fg", "Body"), ("bg", "Outline / eyes"), ("accent", "Mark")]
 
 
+# --------------------------------------------------------------------------- #
+#  Full-screen windows (-hidefs): plain Xlib through ctypes - nothing to install  #
+# --------------------------------------------------------------------------- #
+
+class FullscreenWatcher:
+    """Tells whether the ACTIVE window is full-screen (EWMH _NET_WM_STATE_FULLSCREEN), is not minimised,
+    and covers the pointer (so a second monitor without a full-screen window keeps its spider).
+    Talks to the X server through libX11 with ctypes, which every X11 desktop has. `ok` is False when
+    that is not possible (no libX11, no X11 session): the option then simply does nothing."""
+
+    def __init__(self):
+        self.ok = False
+        try:
+            import ctypes
+            import ctypes.util
+            from ctypes import POINTER, byref, c_char_p, c_int, c_long, c_ulong, c_void_p, CFUNCTYPE
+            lib = None
+            for name in ("libX11.so.6", ctypes.util.find_library("X11")):
+                if name:
+                    try:
+                        lib = ctypes.CDLL(name)
+                        break
+                    except OSError:
+                        pass
+            if lib is None:
+                return
+            lib.XOpenDisplay.restype = c_void_p
+            lib.XOpenDisplay.argtypes = [c_char_p]
+            lib.XDefaultRootWindow.restype = c_ulong
+            lib.XDefaultRootWindow.argtypes = [c_void_p]
+            lib.XInternAtom.restype = c_ulong
+            lib.XInternAtom.argtypes = [c_void_p, c_char_p, c_int]
+            lib.XGetWindowProperty.restype = c_int
+            lib.XGetWindowProperty.argtypes = [c_void_p, c_ulong, c_ulong, c_long, c_long, c_int, c_ulong,
+                                               POINTER(c_ulong), POINTER(c_int), POINTER(c_ulong),
+                                               POINTER(c_ulong), POINTER(c_void_p)]
+            lib.XFree.argtypes = [c_void_p]
+            lib.XGetGeometry.restype = c_int
+            lib.XGetGeometry.argtypes = [c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_int), POINTER(c_int),
+                                         POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_int)]
+            lib.XTranslateCoordinates.restype = c_int
+            lib.XTranslateCoordinates.argtypes = [c_void_p, c_ulong, c_ulong, c_int, c_int,
+                                                  POINTER(c_int), POINTER(c_int), POINTER(c_ulong)]
+            lib.XQueryPointer.restype = c_int
+            lib.XQueryPointer.argtypes = [c_void_p, c_ulong, POINTER(c_ulong), POINTER(c_ulong), POINTER(c_int),
+                                          POINTER(c_int), POINTER(c_int), POINTER(c_int), POINTER(c_int)]
+            # a window that vanishes while we look at it must not end the program (Xlib's default handler exits)
+            self._on_error = CFUNCTYPE(c_int, c_void_p, c_void_p)(lambda _d, _e: 0)
+            self._on_io_error = CFUNCTYPE(c_int, c_void_p)(lambda _d: os._exit(0))   # the X server went away
+            lib.XSetErrorHandler(self._on_error)
+            lib.XSetIOErrorHandler(self._on_io_error)
+            dpy = lib.XOpenDisplay(None)
+            if not dpy:
+                return
+            self._c, self._lib, self._dpy = ctypes, lib, dpy
+            self._root = lib.XDefaultRootWindow(dpy)
+            atom = lambda name: lib.XInternAtom(dpy, name, 0)
+            self._a_active = atom(b"_NET_ACTIVE_WINDOW")
+            self._a_state = atom(b"_NET_WM_STATE")
+            self._a_full = atom(b"_NET_WM_STATE_FULLSCREEN")
+            self._a_hidden = atom(b"_NET_WM_STATE_HIDDEN")
+            self.ok = True
+        except Exception:
+            self.ok = False
+
+    def _property(self, window, prop):
+        """The list of 32-bit values of a window property ([] when it is missing or the window is gone)."""
+        c, lib = self._c, self._lib
+        kind, fmt, n, after, data = c.c_ulong(), c.c_int(), c.c_ulong(), c.c_ulong(), c.c_void_p()
+        status = lib.XGetWindowProperty(self._dpy, window, prop, 0, 64, 0, 0, c.byref(kind), c.byref(fmt),
+                                        c.byref(n), c.byref(after), c.byref(data))
+        if status != 0 or not data.value:
+            return []
+        try:
+            if fmt.value != 32:
+                return []
+            arr = c.cast(data, c.POINTER(c.c_ulong))
+            return [arr[i] for i in range(n.value)]
+        finally:
+            lib.XFree(data)
+
+    def pointer_covered(self):
+        """True while the active window is full-screen, visible, and the pointer is inside it."""
+        if not self.ok:
+            return False
+        try:
+            c, lib, dpy = self._c, self._lib, self._dpy
+            active = self._property(self._root, self._a_active)
+            if not active or not active[0]:
+                return False
+            win = active[0]
+            state = self._property(win, self._a_state)
+            if self._a_full not in state or self._a_hidden in state:
+                return False
+            root, x, y, w, h, bw, depth = c.c_ulong(), c.c_int(), c.c_int(), c.c_int(), c.c_int(), c.c_int(), c.c_int()
+            if not lib.XGetGeometry(dpy, win, c.byref(root), c.byref(x), c.byref(y), c.byref(w), c.byref(h),
+                                    c.byref(bw), c.byref(depth)):
+                return False                                    # the window just vanished
+            rx, ry, child = c.c_int(), c.c_int(), c.c_ulong()
+            if not lib.XTranslateCoordinates(dpy, win, self._root, 0, 0, c.byref(rx), c.byref(ry), c.byref(child)):
+                return False
+            r2, c2, px, py, wx, wy, mask = (c.c_ulong(), c.c_ulong(), c.c_int(), c.c_int(), c.c_int(), c.c_int(),
+                                            c.c_int())
+            if not lib.XQueryPointer(dpy, self._root, c.byref(r2), c.byref(c2), c.byref(px), c.byref(py),
+                                     c.byref(wx), c.byref(wy), c.byref(mask)):
+                return False
+            return rx.value <= px.value < rx.value + w.value and ry.value <= py.value < ry.value + h.value
+        except Exception:
+            return False
+
+
+_FS_WATCHER = None
+
+
+def fullscreen_watcher():
+    global _FS_WATCHER
+    if _FS_WATCHER is None:
+        _FS_WATCHER = FullscreenWatcher()
+    return _FS_WATCHER
+
+
 def build_settings_window(cfg, on_change, on_reset, icon, on_closed):
     """The settings window. on_change(key, value) is called for every edit, on_reset() for the
     defaults button; on_closed(window) when it is closed; window.refresh() copies the live settings
@@ -949,6 +1071,13 @@ def build_settings_window(cfg, on_change, on_reset, icon, on_closed):
             self.chk_focus.toggled.connect(lambda on: self._edit("tofocus", on))
             root.addWidget(self.chk_focus)
 
+            self.chk_hidefs = QCheckBox("Hide the spider during full-screen video or games")
+            if not fullscreen_watcher().ok:
+                self.chk_hidefs.setEnabled(False)
+                self.chk_hidefs.setToolTip("Needs libX11 and an X11 session")
+            self.chk_hidefs.toggled.connect(lambda on: self._edit("hidefs", on))
+            root.addWidget(self.chk_hidefs)
+
             buttons = QHBoxLayout()
             reset = QPushButton("Reset to defaults")
             reset.clicked.connect(lambda _=False: on_reset())
@@ -1000,6 +1129,7 @@ def build_settings_window(cfg, on_change, on_reset, icon, on_closed):
                 shown.setText(fmt % value)
             self.chk_shadow.setChecked(bool(cfg.shadow))
             self.chk_focus.setChecked(bool(cfg.tofocus))
+            self.chk_hidefs.setChecked(bool(cfg.hidefs))
             for key in self.color_buttons:
                 self._paint_button(key)
             self._busy = False
@@ -1070,6 +1200,7 @@ def run_gui(conf, show_settings=False):
             self.focus_proc = self.focus_timer = None
             self.xdotool_warned = False
             self.paused = False
+            self.fs_hidden = False              # hidden because a full-screen window is in front (-hidefs)
 
             self.clock = QElapsedTimer()
             self.clock.start()
@@ -1083,7 +1214,11 @@ def run_gui(conf, show_settings=False):
             self.raise_timer.timeout.connect(self.raise_)
             self.raise_timer.start(3000)
 
+            self.fs_timer = QTimer(self)                # looks for full-screen windows, only while needed
+            self.fs_timer.timeout.connect(self.fs_poll)
+
             self.sync_focus_tracking()
+            self.sync_fs()
 
         # -- live settings ------------------------------------------------- #
         def apply(self, new):
@@ -1099,8 +1234,29 @@ def run_gui(conf, show_settings=False):
                 self.sim.wake()                 # a sleeping spider has to move to its new spot
             self.fast_ms = max(5, int(1000 / cfg.fps))
             self.sync_focus_tracking()
-            self.set_paused(not cfg.enabled)
+            self.sync_fs()
+            self.set_paused(not cfg.enabled or self.fs_hidden)
             self.update()
+
+        # -- full-screen windows (-hidefs) ------------------------------- #
+        def fs_wanted(self):
+            return bool(cfg.enabled and cfg.hidefs and fullscreen_watcher().ok)
+
+        def sync_fs(self):
+            """Look for full-screen windows only while the spider is on and the option is on."""
+            if self.fs_wanted():
+                if not self.fs_timer.isActive():
+                    self.fs_timer.start(700)
+                    self.fs_poll()                      # look right away
+            else:
+                self.fs_timer.stop()
+                self.fs_hidden = False
+
+        def fs_poll(self):
+            hidden = self.fs_wanted() and fullscreen_watcher().pointer_covered()
+            if hidden != self.fs_hidden:
+                self.fs_hidden = hidden
+                self.set_paused(not cfg.enabled or hidden)      # hide / show, like -off / -on
 
         # -- window chasing (-tofocus) ----------------------------------- #
         def sync_focus_tracking(self):
@@ -1227,7 +1383,7 @@ def run_gui(conf, show_settings=False):
                     self.focus_timer.start(500)
 
     overlay = Overlay()
-    if cfg.enabled:
+    if cfg.enabled and not overlay.fs_hidden:
         overlay.show()
     else:
         overlay.set_paused(True)
@@ -1415,6 +1571,9 @@ def parse_args(argv):
     opt("-notofocus", "--notofocus", action="store_true", help="chase the pointer again")
     opt("-shadow", "--shadow", action="store_true", help="draw a soft shadow under the spider (default: off)")
     opt("-noshadow", "--noshadow", action="store_true", help="no shadow (lighter on the CPU)")
+    opt("-hidefs", "--hidefs", action="store_true",
+        help="hide the spider while a full-screen window (video, game) is in front (default: on)")
+    opt("-nohidefs", "--nohidefs", action="store_true", help="keep the spider visible over full-screen windows")
     opt("-settings", "--settings", action="store_true",
         help="open the settings window (starts the spider if it is not running)")
     opt("-on", "--on", action="store_true", help="show the spider (starts it if it is not running)")
@@ -1431,6 +1590,8 @@ def parse_args(argv):
         ap.error("-tofocus and -notofocus cannot be used together")
     if args.shadow and args.noshadow:
         ap.error("-shadow and -noshadow cannot be used together")
+    if args.hidefs and args.nohidefs:
+        ap.error("-hidefs and -nohidefs cannot be used together")
     if args.on and args.off:
         ap.error("-on and -off cannot be used together")
     edits = {}
@@ -1445,6 +1606,8 @@ def parse_args(argv):
         edits["tofocus"] = bool(args.tofocus)
     if args.shadow or args.noshadow:
         edits["shadow"] = bool(args.shadow)
+    if args.hidefs or args.nohidefs:
+        edits["hidefs"] = bool(args.hidefs)
     if args.on or args.off:
         edits["enabled"] = bool(args.on)
     return args, edits
@@ -1493,9 +1656,13 @@ def main():
     pid = running_pid()
     if pid:
         if not changed and not args.settings:
-            print("spidereko is already running (pid %d). Open the settings with 'spidereko -settings', "
-                  "change one, e.g. 'spidereko -speed 600', or stop it with 'spidereko -stop'." % pid)
-            return 0
+            # plain 'spidereko' while a spider runs: from a terminal just say so; started any other way
+            # (a double-click on the AppImage / the app icon) open the settings window of the running one
+            if os.isatty(0) or os.isatty(1):
+                print("spidereko is already running (pid %d). Open the settings with 'spidereko -settings', "
+                      "change one, e.g. 'spidereko -speed 600', or stop it with 'spidereko -stop'." % pid)
+                return 0
+            args.settings = True
         if tell_running(pid):
             return 0                            # (else it ended just now - start a fresh one below)
     if args.off and not args.settings:

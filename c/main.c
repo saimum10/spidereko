@@ -35,6 +35,7 @@ static const char *USAGE =
     "  -fps N       animation frame rate (default %d; the lower, the lighter)\n"
     "  -tofocus / -notofocus    chase the focused window / the pointer\n"
     "  -shadow / -noshadow      soft shadow under the spider (default off)\n"
+    "  -hidefs / -nohidefs      hide the spider while a full-screen window (video, game) is in front (default on)\n"
     "  -settings -on -off -reset -stop -toggle -install -uninstall -h\n"
     "\n"
     "Needs an X11 session (on KDE: 'Plasma (X11)') and, for transparency, a compositing manager.\n"
@@ -60,7 +61,7 @@ static void die_usage(const char *fmt, ...)
 }
 
 typedef struct {
-    int install, uninstall, stop, toggle, settings, reset, on, off, tofocus, notofocus, shadow, noshadow;
+    int install, uninstall, stop, toggle, settings, reset, on, off, tofocus, notofocus, shadow, noshadow, hidefs, nohidefs;
     int has[K_COUNT];               /* settings the user explicitly asked for ... */
     Cfg vals;                       /* ... and their (already checked) values */
 } Args;
@@ -78,6 +79,7 @@ static void parse_args(int argc, char **argv, Args *a)
         {"install", &a->install}, {"uninstall", &a->uninstall}, {"stop", &a->stop}, {"toggle", &a->toggle},
         {"settings", &a->settings}, {"reset", &a->reset}, {"on", &a->on}, {"off", &a->off},
         {"tofocus", &a->tofocus}, {"notofocus", &a->notofocus}, {"shadow", &a->shadow}, {"noshadow", &a->noshadow},
+        {"hidefs", &a->hidefs}, {"nohidefs", &a->nohidefs},
     };
     for (int i = 1; i < argc; i++) {
         const char *arg = argv[i];
@@ -123,9 +125,11 @@ static void parse_args(int argc, char **argv, Args *a)
     }
     if (a->tofocus && a->notofocus) die_usage("-tofocus and -notofocus cannot be used together");
     if (a->shadow && a->noshadow) die_usage("-shadow and -noshadow cannot be used together");
+    if (a->hidefs && a->nohidefs) die_usage("-hidefs and -nohidefs cannot be used together");
     if (a->on && a->off) die_usage("-on and -off cannot be used together");
     if (a->tofocus || a->notofocus) { a->has[K_TOFOCUS] = 1; a->vals.tofocus = a->tofocus; }
     if (a->shadow || a->noshadow) { a->has[K_SHADOW] = 1; a->vals.shadow = a->shadow; }
+    if (a->hidefs || a->nohidefs) { a->has[K_HIDEFS] = 1; a->vals.hidefs = a->hidefs; }
     if (a->on || a->off) { a->has[K_ENABLED] = 1; a->vals.enabled = a->on; }
 }
 
@@ -178,9 +182,14 @@ int main(int argc, char **argv)
     for (int attempt = 0; attempt < 2; attempt++) {
         if (pid) {
             if (!changed && !a.settings) {
-                printf("spidereko is already running (pid %d). Open the settings with 'spidereko -settings', "
-                       "change one, e.g. 'spidereko -speed 600', or stop it with 'spidereko -stop'.\n", pid);
-                return 0;
+                /* plain 'spidereko' while a spider runs: from a terminal just say so; started any other way
+                 * (a double-click on the AppImage / the app icon) open the settings window of the running one */
+                if (isatty(STDIN_FILENO) || isatty(STDOUT_FILENO)) {
+                    printf("spidereko is already running (pid %d). Open the settings with 'spidereko -settings', "
+                           "change one, e.g. 'spidereko -speed 600', or stop it with 'spidereko -stop'.\n", pid);
+                    return 0;
+                }
+                a.settings = 1;
             }
             if (a.settings) request_settings();
             if (kill(pid, SIGUSR1) == 0) {         /* the running spider loads the file again (and opens the window) */

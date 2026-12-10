@@ -15,11 +15,11 @@
 const Cfg DEFAULTS = {
     .enabled = 1, .speed = 420.0, .idle = 2.5, .size = 1.0, .lift = 0.0,
     .fg = "#16161c", .bg = "#9a9aae", .accent = "#e45cc0",
-    .fps = 30, .tofocus = 0, .shadow = 0,
+    .fps = 30, .tofocus = 0, .shadow = 0, .hidefs = 1,
 };
 
 const char *const KEY_NAME[K_COUNT] = {
-    "enabled", "speed", "idle", "size", "lift", "fg", "bg", "accent", "fps", "tofocus", "shadow",
+    "enabled", "speed", "idle", "size", "lift", "fg", "bg", "accent", "fps", "tofocus", "shadow", "hidefs",
 };
 
 static const double LIMITS[K_COUNT][2] = {
@@ -30,7 +30,7 @@ static const double LIMITS[K_COUNT][2] = {
 int key_kind(int key)
 {
     switch (key) {
-    case K_ENABLED: case K_TOFOCUS: case K_SHADOW: return KIND_BOOL;
+    case K_ENABLED: case K_TOFOCUS: case K_SHADOW: case K_HIDEFS: return KIND_BOOL;
     case K_FG: case K_BG: case K_ACCENT: return KIND_COLOR;
     default: return KIND_NUM;
     }
@@ -53,6 +53,7 @@ double cfg_get_num(const Cfg *c, int key)
     case K_FPS: return c->fps;
     case K_TOFOCUS: return c->tofocus;
     case K_SHADOW: return c->shadow;
+    case K_HIDEFS: return c->hidefs;
     }
     return 0;
 }
@@ -73,6 +74,7 @@ int cfg_set_num(Cfg *c, int key, double v, char *err, size_t en)
         int b = v != 0;
         if (key == K_ENABLED) c->enabled = b;
         else if (key == K_TOFOCUS) c->tofocus = b;
+        else if (key == K_HIDEFS) c->hidefs = b;
         else c->shadow = b;
         return 0;
     }
@@ -343,9 +345,9 @@ int cfg_save(const Cfg *c)
             "{\n"
             "  \"enabled\": %s,\n  \"speed\": %s,\n  \"idle\": %s,\n  \"size\": %s,\n  \"lift\": %s,\n"
             "  \"fg\": \"%s\",\n  \"bg\": \"%s\",\n  \"accent\": \"%s\",\n  \"fps\": %d,\n"
-            "  \"tofocus\": %s,\n  \"shadow\": %s\n}\n",
+            "  \"tofocus\": %s,\n  \"shadow\": %s,\n  \"hidefs\": %s\n}\n",
             c->enabled ? "true" : "false", a, b, d, e, c->fg, c->bg, c->accent, c->fps,
-            c->tofocus ? "true" : "false", c->shadow ? "true" : "false");
+            c->tofocus ? "true" : "false", c->shadow ? "true" : "false", c->hidefs ? "true" : "false");
     int bad = ferror(f);
     if (fclose(f)) bad = 1;
     if (bad || rename(tmp, path)) {                         /* atomic: a reader never sees half a file */

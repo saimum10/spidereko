@@ -15,7 +15,7 @@ typedef double complex cplx;
 
 /* ------------------------------------------------------------------ settings */
 enum { K_ENABLED, K_SPEED, K_IDLE, K_SIZE, K_LIFT, K_FG, K_BG, K_ACCENT,
-       K_FPS, K_TOFOCUS, K_SHADOW, K_COUNT };
+       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_COUNT };
 enum { KIND_BOOL, KIND_NUM, KIND_COLOR };
 
 typedef struct {
@@ -24,6 +24,7 @@ typedef struct {
     char fg[40], bg[40], accent[40];
     int fps;
     int tofocus, shadow;
+    int hidefs;                      /* hide the spider while a full-screen window is in front */
 } Cfg;
 
 typedef struct { double r, g, b, a; } Rgba;

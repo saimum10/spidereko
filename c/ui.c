@@ -185,6 +185,8 @@ static int sw_layout(void)
     wd_add(WK_CHECK, K_SHADOW, 16, y, SW_W - 32, 24, "Soft shadow under the spider");
     y += 32;
     wd_add(WK_CHECK, K_TOFOCUS, 16, y, SW_W - 32, 24, "Chase the focused window instead of the pointer");
+    y += 32;
+    wd_add(WK_CHECK, K_HIDEFS, 16, y, SW_W - 32, 24, "Hide the spider during full-screen video or games");
     y += 46;
     wd_add(WK_BUTTON, 0, 16, y, 150, 30, "Reset to defaults");
     wd_add(WK_BUTTON, 1, SW_W - 16 - 100, y, 100, 30, "Close");

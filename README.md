@@ -37,6 +37,24 @@ desktop they differ a little, the ratio is what matters.*
 **Install only one of them** - both install to the same place (`~/.local/bin/spidereko`). Installing the
 other one later simply replaces it, and your settings stay.
 
+## Advance version: the spider weaves a web instead of sleeping
+
+`c-advance/` is a copy of the C version with **one extra choice** for what the spider does when the pointer stops:
+
+* **falls asleep** (z z z) - exactly as before, still the default, or
+* **weaves a web and hangs on it** - it never goes to sleep. It hangs head-down above the pointer and, if you
+  typed a **Web text** in the settings window, it walks along and *writes that text in silk threads* first;
+  with no text it weaves an orb web of its own and sits in the middle of it. Move the pointer and the web
+  dissolves while the spider runs after you again.
+
+Everything else (all options, settings, tray, `-install` ...) is unchanged; settings are shared with the other versions.
+New options: `-web` / `-noweb`, `-webtext 'TEXT'` (empty `''` = a web without text; up to 95 bytes of UTF-8).
+The *Web text* box in the settings window takes typing (with your input method, so Bengali and other scripts
+work), paste (Ctrl+V, Shift+Insert, middle click) and is applied with **Enter** or the **Set** button.
+Build it with `make -C c-advance` (needs `libpango1.0-dev` as well for Bengali-style complex scripts; without
+it everything works but such scripts are drawn unshaped). The web threads are drawn in the outline color.
+Ready-made files: `spidereko-advance-<version>-x86_64.AppImage` and `spidereko-advance_<version>_amd64.deb`.
+
 ## Requirements (both versions)
 
 * Linux with an **X11 session**. On **Wayland** the spider cannot see the pointer, so it will not follow
@@ -57,10 +75,12 @@ Every release on the **Releases** page has four files - **pick one**:
 | `spidereko-python-<version>-x86_64.AppImage` | Python version, **portable** (Python and Qt are inside) |
 | `spidereko_<version>_amd64.deb` | C version, installer: `sudo apt install ./spidereko_<version>_amd64.deb` |
 | `spidereko-python_<version>_all.deb` | Python version, installer (uses the system `python3-pyqt6`) |
+| `spidereko-advance-<version>-x86_64.AppImage` | C version **Advance** (web mode), portable |
+| `spidereko-advance_<version>_amd64.deb` | C version **Advance**, installer: `sudo apt install ./spidereko-advance_<version>_amd64.deb` |
 
 To double-click an AppImage: right-click -> Properties -> Permissions -> *Allow executing file as program* (or `chmod +x file`).
 An AppImage can also install itself: `./spidereko-...AppImage -install` (menu entry + `~/.local/bin`), `-uninstall` removes it.
-The two `.deb` packages replace each other. Building from source (below) still works exactly as before.
+The `.deb` packages (C, Python, Advance) replace each other. Building from source (below) still works exactly as before.
 
 ---
 
@@ -127,6 +147,9 @@ Start it with `spidereko`. A tray icon appears: **click** = settings window, **r
 | `spidereko -off` / `-on` | hide / show the spider (the program keeps running) |
 | `spidereko -tofocus` / `-notofocus` | chase the top edge of the focused window / the pointer |
 | `spidereko -shadow` / `-noshadow` | soft shadow under the spider (off by default) |
+| `spidereko -hidefs` / `-nohidefs` | hide the spider while a full-screen window (video, game) is in front / keep it visible (on by default; also a checkbox in the settings window) |
+| `spidereko -web` / `-noweb` | (advance) weave a web and hang on it when the pointer stops / fall asleep as usual |
+| `spidereko -webtext 'Hello'` | (advance) the text the spider writes in silk on its web; `''` = no text, it weaves its own web |
 | `spidereko -reset` | back to the default settings |
 | `spidereko -toggle` | start it, or stop it if it is running |
 | `spidereko -stop` | stop the running spider |
@@ -190,7 +213,13 @@ settings are kept.
 * **No tray icon.** Some panels have no tray. Use the app-menu entry or `spidereko -settings` instead.
 * **`-tofocus` does nothing.** Python version: install `xdotool`. C version: your window manager must
   support `_NET_ACTIVE_WINDOW` (all common ones do).
+* **The spider vanishes while I watch a video / play a game.** That is the *hide during full-screen* option
+  (on by default): it hides the spider while the active window is full-screen and shows it again when you leave
+  full-screen. Turn it off in the settings window, or with `spidereko -nohidefs`.
 * **"spidereko is already running".** That is intended - only one spider runs. `spidereko -stop` stops it.
+* **How do I open the settings of the portable AppImage (no tray, no menu entry)?** Double-click the
+  AppImage **again** while the spider is running - the running spider opens its settings window.
+  (From a terminal, use `spidereko -settings`; a plain `spidereko` there only tells you it is running.)
 * **Build error in `c/`.** One of the four `-dev` packages is missing; install them as shown above.
 
 

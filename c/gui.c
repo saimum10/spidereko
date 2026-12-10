@@ -30,12 +30,12 @@ Window   g_root;
 Cfg      g_cfg;                       /* the LIVE settings: the simulation reads them every step */
 Atom     g_wm_protocols, g_wm_delete, g_net_wm_name, g_net_wm_icon, g_utf8;
 
-static Atom a_active, a_frame_ext, a_tray_sel, a_tray_opcode, a_xembed_info;
+static Atom a_active, a_frame_ext, a_tray_sel, a_tray_opcode, a_xembed_info, a_wm_state, a_wm_fullscreen, a_wm_hidden;
 static Cfg  last_disk;                /* what the config file held when we last read / wrote it */
 static Palette pal;
 static Sim  sim;
-static int  wayland, quitting, paused = 1, fast_ms = 33;
-static int64_t t_tick = NEVER, t_raise = NEVER, t_save = NEVER, t_tray = NEVER, t_focus = NEVER, t_mon = NEVER;
+static int  wayland, quitting, paused = 1, fs_hidden, fast_ms = 33;
+static int64_t t_tick = NEVER, t_raise = NEVER, t_save = NEVER, t_tray = NEVER, t_focus = NEVER, t_mon = NEVER, t_fs = NEVER;
 static int64_t last_tick_ms;
 
 static int64_t now_ms(void)
@@ -263,6 +263,45 @@ static void focus_poll(void)         /* the focused window, natively (EWMH) - no
     }
 }
 
+/* ------------------------------------------------------------------ full-screen windows */
+/* 1 if the active window is full-screen (EWMH _NET_WM_STATE_FULLSCREEN), visible, and covers the pointer.
+ * Checking the pointer keeps the spider on a second monitor that shows no full-screen window. */
+static int fs_check(void)
+{
+    Window w = None;
+    Atom type;
+    int fmt;
+    unsigned long n, after;
+    unsigned char *data = NULL;
+    if (XGetWindowProperty(g_dpy, g_root, a_active, 0, 1, False, XA_WINDOW, &type, &fmt, &n, &after, &data) == Success && data) {
+        if (type == XA_WINDOW && n == 1) w = *(Window *)data;
+        XFree(data);
+    }
+    if (!w || w == ov.win) return 0;
+
+    int full = 0, hidden = 0;
+    data = NULL;
+    if (XGetWindowProperty(g_dpy, w, a_wm_state, 0, 64, False, XA_ATOM, &type, &fmt, &n, &after, &data) == Success && data) {
+        if (type == XA_ATOM && fmt == 32)
+            for (unsigned long i = 0; i < n; i++) {
+                Atom a = ((Atom *)data)[i];
+                if (a == a_wm_fullscreen) full = 1;
+                else if (a == a_wm_hidden) hidden = 1;
+            }
+        XFree(data);
+    }
+    if (!full || hidden) return 0;
+
+    Window root, child;
+    int x, y, rx, ry;
+    unsigned int ww, hh, bw, depth;
+    if (!XGetGeometry(g_dpy, w, &root, &x, &y, &ww, &hh, &bw, &depth) ||
+        !XTranslateCoordinates(g_dpy, w, g_root, 0, 0, &rx, &ry, &child))
+        return 0;                                    /* the window just vanished */
+    cplx p = pointer_pos();
+    return creal(p) >= rx && creal(p) < rx + (double)ww && cimag(p) >= ry && cimag(p) < ry + (double)hh;
+}
+
 /* ------------------------------------------------------------------ settings -> spider */
 static void set_paused(int p)
 {
@@ -296,7 +335,11 @@ static void apply_settings(const Cfg *n)
     if (g_cfg.size != old.size || g_cfg.lift != old.lift) sim_wake(&sim);   /* a sleeper must reach its new spot */
     fast_ms = g_cfg.fps > 0 ? 1000 / g_cfg.fps : 33;
     if (fast_ms < 5) fast_ms = 5;
-    set_paused(!g_cfg.enabled);
+    if (!g_cfg.enabled || !g_cfg.hidefs) fs_hidden = 0;
+    set_paused(!g_cfg.enabled || fs_hidden);
+    if (g_cfg.enabled && g_cfg.hidefs) {
+        if (!(old.enabled && old.hidefs)) t_fs = now_ms();       /* just switched on: look right away */
+    } else t_fs = NEVER;
     if (!paused) {
         if (g_cfg.tofocus && t_focus == NEVER) t_focus = now_ms();
         if (!g_cfg.tofocus) { t_focus = NEVER; focus_ok = 0; }
@@ -464,9 +507,20 @@ static void tick(int64_t now)
     t_tick = now + interval;
 }
 
+static void fs_poll(int64_t now)
+{
+    int want = g_cfg.enabled && g_cfg.hidefs && fs_check();
+    if (want != fs_hidden) {
+        fs_hidden = want;
+        set_paused(!g_cfg.enabled || fs_hidden);      /* hide / show the spider, like -off / -on */
+    }
+    t_fs = (g_cfg.enabled && g_cfg.hidefs) ? now + 700 : NEVER;
+}
+
 static void timers_due(void)
 {
     int64_t now = now_ms();
+    if (now >= t_fs) fs_poll(now);
     if (now >= t_tick) tick(now);
     if (now >= t_raise) {
         XRaiseWindow(g_dpy, ov.win);
@@ -552,6 +606,9 @@ int run_gui(Cfg *conf, int show_settings)
     g_utf8 = XInternAtom(g_dpy, "UTF8_STRING", False);
     a_active = XInternAtom(g_dpy, "_NET_ACTIVE_WINDOW", False);
     a_frame_ext = XInternAtom(g_dpy, "_NET_FRAME_EXTENTS", False);
+    a_wm_state = XInternAtom(g_dpy, "_NET_WM_STATE", False);
+    a_wm_fullscreen = XInternAtom(g_dpy, "_NET_WM_STATE_FULLSCREEN", False);
+    a_wm_hidden = XInternAtom(g_dpy, "_NET_WM_STATE_HIDDEN", False);
     a_tray_opcode = XInternAtom(g_dpy, "_NET_SYSTEM_TRAY_OPCODE", False);
     a_xembed_info = XInternAtom(g_dpy, "_XEMBED_INFO", False);
     char sel[48];
@@ -584,7 +641,9 @@ int run_gui(Cfg *conf, int show_settings)
     sim_init(&sim, &g_cfg, creal(cur) + 140 * g_cfg.size + I * cimag(cur));
     overlay_create();
     last_tick_ms = now_ms();
-    if (g_cfg.enabled) set_paused(0);
+    fs_hidden = g_cfg.enabled && g_cfg.hidefs && fs_check();      /* already full-screen at start: stay hidden */
+    if (g_cfg.enabled && !fs_hidden) set_paused(0);
+    t_fs = (g_cfg.enabled && g_cfg.hidefs) ? now_ms() + 700 : NEVER;
 
     if (!tray_dock()) t_tray = now_ms() + 5000;                    /* no panel yet: look again every 5 s */
 
@@ -596,7 +655,7 @@ int run_gui(Cfg *conf, int show_settings)
     while (!quitting) {
         XFlush(g_dpy);
         int64_t next = t_tick, now = now_ms();
-        int64_t all[] = {t_raise, t_save, t_tray, t_focus, t_mon};
+        int64_t all[] = {t_raise, t_save, t_tray, t_focus, t_mon, t_fs};
         for (size_t i = 0; i < sizeof all / sizeof *all; i++) if (all[i] < next) next = all[i];
         int timeout = next == NEVER ? -1 : next <= now ? 0 : (int)(next - now);
         if (XPending(g_dpy)) timeout = 0;
