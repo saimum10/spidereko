@@ -3,12 +3,14 @@
  *   - an orb web (13 radial threads, the frame between them, anchor threads and a sagging spiral - the same
  *     design as the silk of "spiderekoadvance"; the spider still weaves it the same way: spokes and frame
  *     first, then the spiral from the outside in), or
- *   - the text from the settings, written with thread (outlines of the letters, drawn with cairo).
+ *   - the text from the settings, written in silk like in "spiderekoadvance" (letters with a dark edge, a faint body,
+ *     threads criss-crossing inside them and an outline thread; the spider walks along the outlines to spin them).
  * Nothing here talks to X: web_build() makes the path, web_point() says where the spider is after walking
  * a given distance, web_paint() draws the thread that has been spun so far.
  *
  * Meaning of WPt.draw (the thread spun while walking TO that point):
- *   0 walk only (over thread that is already there)   1 frame thread (radials, rim)   2 faint guide thread (text)
+ *   0 walk only (over thread that is already there)   1 frame thread (radials, rim) / outline of a letter
+ *   2 walk to the start of the next letter (nothing is drawn)
  *   3 spiral / hub thread (thinner)                   4 anchor thread that ends in a small ring */
 #define _GNU_SOURCE
 #include "spidereko.h"
@@ -88,6 +90,7 @@ void web_free(Web *w)
 {
     free(w->pt);
     free(w->cum);
+    free(w->glyph);
     memset(w, 0, sizeof *w);
 }
 
@@ -97,8 +100,8 @@ void web_free(Web *w)
  * the frame, back along the next spoke ... and only then spins the spiral from the outside in. */
 #define ORB_NR       13                              /* radial threads */
 #define ORB_RADIUS   12.0                            /* body units */
-#define SAG_STEPS    4                               /* straight pieces per sagging thread of the spiral */
-#define RING_STEPS   24                              /* ... and per ring around the hub */
+#define SAG_STEPS    16                              /* straight pieces per sagging thread of the spiral (curve of spiderekoadvance) */
+#define RING_STEPS   48                              /* ... and per ring around the hub */
 
 static double rnd(unsigned *st)
 {
@@ -182,6 +185,42 @@ static void build_orb(Web *w, cplx o, double u)
     waddz(w, o, 0);
 }
 
+/* The path points lo..hi are the outlines of the letters (each outline starts at a point with draw == 2). Finds the ink
+ * box of the text and groups the outlines into glyphs: an outline that lies inside the box of the one before it is a
+ * hole of the same letter (the inside of an "o"), so the silk body of a letter is only filled when all of it is spun. */
+static void text_glyphs(Web *w, int lo, int hi)
+{
+    if (hi < lo) return;
+    int *g = malloc(2 * (size_t)(hi - lo + 1) * sizeof *g);
+    if (!g) return;
+    int ng = 0;
+    double gx0 = 0, gy0 = 0, gx1 = 0, gy1 = 0;
+    w->tx0 = w->ty0 = 1e30;
+    w->tx1 = w->ty1 = -1e30;
+    for (int i = lo; i <= hi;) {
+        int j = i + 1;
+        while (j <= hi && w->pt[j].draw != 2) j++;               /* the outline is i .. j-1 */
+        double cx0 = 1e30, cy0 = 1e30, cx1 = -1e30, cy1 = -1e30;
+        for (int k = i; k < j; k++) {
+            cx0 = fmin(cx0, w->pt[k].x); cx1 = fmax(cx1, w->pt[k].x);
+            cy0 = fmin(cy0, w->pt[k].y); cy1 = fmax(cy1, w->pt[k].y);
+        }
+        w->tx0 = fmin(w->tx0, cx0); w->tx1 = fmax(w->tx1, cx1);
+        w->ty0 = fmin(w->ty0, cy0); w->ty1 = fmax(w->ty1, cy1);
+        if (ng && cx0 >= gx0 - 0.5 && cy0 >= gy0 - 0.5 && cx1 <= gx1 + 0.5 && cy1 <= gy1 + 0.5) {
+            g[2 * (ng - 1) + 1] = j - 1;                         /* a hole: part of the same letter */
+        } else {
+            g[2 * ng] = i;
+            g[2 * ng + 1] = j - 1;
+            ng++;
+            gx0 = cx0; gy0 = cy0; gx1 = cx1; gy1 = cy1;
+        }
+        i = j;
+    }
+    w->glyph = g;
+    w->nglyph = ng;
+}
+
 /* The text as thread: letter outlines. Returns 0 when nothing could be drawn (empty text, no glyphs). */
 static int build_text(Web *w, cplx o, double u, const char *text, double max_w, int below)
 {
@@ -230,7 +269,7 @@ static int build_text(Web *w, cplx o, double u, const char *text, double max_w, 
         case CAIRO_PATH_MOVE_TO:
             fx = d[1].point.x * s + tx;
             fy = d[1].point.y * s + ty;
-            wadd(w, fx, fy, 2);                      /* a faint guide thread to the next letter */
+            wadd(w, fx, fy, 2);                      /* walk to the next letter (not drawn) */
             break;
         case CAIRO_PATH_LINE_TO:
             wadd(w, d[1].point.x * s + tx, d[1].point.y * s + ty, 1);
@@ -245,6 +284,7 @@ static int build_text(Web *w, cplx o, double u, const char *text, double max_w, 
     cairo_path_destroy(path);
     cairo_destroy(cr);
     cairo_surface_destroy(sf);
+    text_glyphs(w, 2, w->n - 1);                     /* the letters are the points after the hanging thread */
     wadd(w, ax, ay, 2);                              /* back to the hanging thread, and down it to the resting place */
     waddz(w, o, 0);
     return w->n > 4;
@@ -262,6 +302,11 @@ static void finish(Web *w, cplx o, double u)
         if (w->pt[i].x > x1) x1 = w->pt[i].x;
         if (w->pt[i].y < y0) y0 = w->pt[i].y;
         if (w->pt[i].y > y1) y1 = w->pt[i].y;
+    }
+    if (w->text && w->nglyph) {                      /* the two threads that hold the text at its ends */
+        x0 = fmin(x0, w->tx0 - 3.0 * u);
+        x1 = fmax(x1, w->tx1 + 3.0 * u);
+        y0 = fmin(y0, w->ty0 - 2.5 * u);
     }
     w->total = w->n ? w->cum[w->n - 1] : 0;
     w->speed = fmax(45.0 * u, w->total / 14.0);      /* never longer than about 14 seconds of work */
@@ -300,38 +345,129 @@ cplx web_point(const Web *w, double d)
 }
 
 /* ------------------------------------------------------------------ painting */
-/* The text web: thread spun so far (the first d pixels of the path). alpha < 1 while the web fades away. ox, oy: world
- * position of the canvas top-left. Same look as the spider: a light thread with a darker edge, so it shows on any
- * wallpaper. */
+/* The text web, painted like the silk text of spiderekoadvance: every letter has a dark edge, a faint body of silk,
+ * threads criss-crossing inside it and an outline thread; two threads hold the text at its ends, one thread (the
+ * dragline) leads down to the spider. The spider still walks along the outlines: the outline thread appears as far
+ * as it has got (d pixels of the path), a letter gets its body and criss-cross threads when its outline is complete.
+ * alpha < 1 while the web fades away; ox, oy: world position of the canvas top-left. */
+static void silk_src(cairo_t *cr, Rgba c, double a) { cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a * a); }
+
+/* one silk thread: a faint dark edge (so it shows on light desktops), then the thread; dot: a little knot at its end */
+static void silk_thread(cairo_t *cr, Rgba silk, double u, double x0, double y0, double x1, double y1, int dot)
+{
+    double wd = fmax(1.0, 0.16 * u);
+    cairo_new_path(cr);
+    cairo_move_to(cr, x0, y0);
+    cairo_line_to(cr, x1, y1);
+    cairo_set_source_rgba(cr, 0, 0, 0, 0.26);
+    cairo_set_line_width(cr, wd + 1.6);
+    cairo_stroke_preserve(cr);
+    silk_src(cr, silk, 1.0);
+    cairo_set_line_width(cr, wd);
+    cairo_stroke(cr);
+    if (dot) {
+        cairo_new_path(cr);
+        cairo_arc(cr, x1, y1, fmax(1.2, 0.28 * u), 0, 2 * M_PI);
+        silk_src(cr, silk, 1.0);
+        cairo_fill(cr);
+    }
+}
+
+/* the spun part of the letter outlines (points lo..hi) as one path; returns 0 when there is nothing yet */
+static int text_outline_path(cairo_t *cr, const Web *w, double d, int lo, int hi, double ox, double oy)
+{
+    double lx = 0, ly = 0;
+    int any = 0, have = 0;
+    cairo_new_path(cr);
+    for (int i = lo; i <= hi && i < w->n; i++) {
+        if (w->cum[i - 1] >= d) break;
+        if (w->pt[i].draw != 1) continue;
+        double x0 = w->pt[i - 1].x, y0 = w->pt[i - 1].y, x1 = w->pt[i].x, y1 = w->pt[i].y;
+        if (w->cum[i] > d) {
+            double t = (d - w->cum[i - 1]) / (w->cum[i] - w->cum[i - 1]);
+            x1 = x0 + (x1 - x0) * t;
+            y1 = y0 + (y1 - y0) * t;
+        }
+        if (!have || fabs(lx - x0) > 1e-6 || fabs(ly - y0) > 1e-6) cairo_move_to(cr, x0 - ox, y0 - oy);
+        cairo_line_to(cr, x1 - ox, y1 - oy);
+        lx = x1; ly = y1; have = 1; any = 1;
+    }
+    return any;
+}
+
 static void paint_text_web(cairo_t *cr, const Web *w, double d, double u, double ox, double oy, const Palette *pal, double alpha)
 {
-    if (!w || w->n < 2 || !w->cum) return;
-    double wt = fmax(1.0, 0.17 * u);
+    if (!w || w->n < 3 || !w->cum) return;
+    Rgba silk = pal->bg;
+    int lo = w->nglyph ? w->glyph[0] : 2, hi = w->nglyph ? w->glyph[2 * w->nglyph - 1] : w->n - 3;
     cairo_set_line_cap(cr, CAIRO_LINE_CAP_ROUND);
     cairo_set_line_join(cr, CAIRO_LINE_JOIN_ROUND);
-    for (int pass = 0; pass < 3; pass++) {           /* 0 = dark edge, 1 = light thread, 2 = faint guide threads */
-        int want = pass == 2 ? 2 : 1, any = 0, have = 0;
-        double lx = 0, ly = 0;
-        cairo_new_path(cr);
-        for (int i = 1; i < w->n; i++) {
-            if (w->cum[i - 1] >= d) break;
-            if (w->pt[i].draw != want) continue;
-            double x0 = w->pt[i - 1].x, y0 = w->pt[i - 1].y, x1 = w->pt[i].x, y1 = w->pt[i].y;
-            if (w->cum[i] > d) {
-                double t = (d - w->cum[i - 1]) / (w->cum[i] - w->cum[i - 1]);
-                x1 = x0 + (x1 - x0) * t;
-                y1 = y0 + (y1 - y0) * t;
-            }
-            if (!have || fabs(lx - x0) > 1e-6 || fabs(ly - y0) > 1e-6) cairo_move_to(cr, x0 - ox, y0 - oy);
-            cairo_line_to(cr, x1 - ox, y1 - oy);
-            lx = x1; ly = y1; have = 1; any = 1;
-        }
-        if (!any) continue;
-        if (pass == 0) { cairo_set_source_rgba(cr, pal->fg.r, pal->fg.g, pal->fg.b, 0.55 * alpha); cairo_set_line_width(cr, wt + 1.6); }
-        else if (pass == 1) { cairo_set_source_rgba(cr, pal->bg.r, pal->bg.g, pal->bg.b, 0.95 * alpha); cairo_set_line_width(cr, wt); }
-        else { cairo_set_source_rgba(cr, pal->bg.r, pal->bg.g, pal->bg.b, 0.35 * alpha); cairo_set_line_width(cr, fmax(1.0, wt * 0.8)); }
+    cairo_push_group(cr);                            /* drawn as one picture, then faded as a whole */
+
+    /* 1. a dark edge around the letters spun so far */
+    if (text_outline_path(cr, w, d, lo, hi, ox, oy)) {
+        cairo_set_source_rgba(cr, 0, 0, 0, 0.34);
+        cairo_set_line_width(cr, 2.8);
         cairo_stroke(cr);
     }
+
+    /* 2. + 3. a faint body of silk, and threads criss-crossing inside it, for every letter that is complete */
+    cairo_new_path(cr);
+    int done = 0;
+    for (int g = 0; g < w->nglyph; g++) {
+        int a = w->glyph[2 * g], b = w->glyph[2 * g + 1];
+        if (w->cum[b] > d) break;                    /* the letters are spun from left to right */
+        for (int i = a; i <= b; i++) {
+            double x = w->pt[i].x - ox, y = w->pt[i].y - oy;
+            if (i == a || w->pt[i].draw == 2) cairo_move_to(cr, x, y);
+            else cairo_line_to(cr, x, y);
+        }
+        done = 1;
+    }
+    if (done) {
+        silk_src(cr, silk, 0.22);
+        cairo_fill_preserve(cr);
+        cairo_save(cr);
+        cairo_clip(cr);
+        cairo_new_path(cr);
+        double tw = w->tx1 - w->tx0, th = w->ty1 - w->ty0, sp = fmax(2.2, 0.5 * u);
+        double bx = w->tx0 - ox, by = w->ty0 - oy;
+        for (double k = -th; k <= tw; k += sp) { cairo_move_to(cr, bx + k, by); cairo_line_to(cr, bx + k + th, by + th); }
+        for (double k = 0; k <= tw + th; k += sp) { cairo_move_to(cr, bx + k, by); cairo_line_to(cr, bx + k - th, by + th); }
+        silk_src(cr, silk, 0.9);
+        cairo_set_line_width(cr, 0.9);
+        cairo_stroke(cr);
+        cairo_restore(cr);
+    }
+
+    /* 4. the outline thread */
+    if (text_outline_path(cr, w, d, lo, hi, ox, oy)) {
+        silk_src(cr, silk, 1.0);
+        cairo_set_line_width(cr, 1.2);
+        cairo_stroke(cr);
+    }
+
+    /* the two threads that hold the text at its ends, once the spider has begun / finished writing */
+    if (w->nglyph) {
+        double my = (w->ty0 + w->ty1) / 2 - oy, top = w->ty0 - 2.5 * u - oy;
+        if (d >= w->cum[lo]) silk_thread(cr, silk, u, w->tx0 - ox, my, w->tx0 - 3 * u - ox, top, 1);
+        if (d >= w->cum[hi]) silk_thread(cr, silk, u, w->tx1 - ox, my, w->tx1 + 3 * u - ox, top, 1);
+    }
+
+    /* the thread the spider hangs on: spun first, from where it hangs to the text */
+    if (w->cum[0] < d && w->pt[1].draw == 1) {
+        double x1 = w->pt[1].x, y1 = w->pt[1].y;
+        int reached = w->cum[1] <= d;
+        if (!reached) {
+            double t = (d - w->cum[0]) / (w->cum[1] - w->cum[0]);
+            x1 = w->pt[0].x + (x1 - w->pt[0].x) * t;
+            y1 = w->pt[0].y + (y1 - w->pt[0].y) * t;
+        }
+        silk_thread(cr, silk, u, w->pt[0].x - ox, w->pt[0].y - oy, x1 - ox, y1 - oy, reached);
+    }
+
+    cairo_pop_group_to_source(cr);
+    cairo_paint_with_alpha(cr, alpha);
 }
 
 /* The orb web, with the look of the silk in spiderekoadvance: every thread has a faint dark edge (so it shows on light
