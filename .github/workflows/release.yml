@@ -284,45 +284,37 @@ jobs:
           EOF
           desktop-file-validate build/spidereko.desktop
 
-          # smoke.sh <program>: start the spider in a virtual X server, check that it stays alive, stop it with -stop
+          # smoke.sh <program> [spidereko options]: start the spider in a virtual X server, check that it stays alive and
+          # stop it with -stop. Nothing here can hang: every call has a time limit, the spider's output goes to a file
+          # (so a leftover process cannot keep this step open) and on failure everything useful is printed.
           cat > build/smoke.sh <<'EOF'
           #!/usr/bin/env bash
-          prog="$1"
-          "$prog" -h > /dev/null || { echo "::error::'$prog -h' failed"; exit 1; }
-          xvfb-run -a bash -c '
-            prog="$1"
-            "$prog" & pid=$!
-            sleep 6
+          prog="$1"; shift
+          export HOME="$(mktemp -d)"                 # a clean configuration for every test
+          export SMOKE_LOG="$(mktemp)"
+          timeout -k 5 30 "$prog" -h > /dev/null || { echo "::error::'$prog -h' failed or hung"; exit 1; }
+          timeout -k 5 120 xvfb-run -a bash -c '
+            prog="$1"; shift
+            "$prog" "$@" > "$SMOKE_LOG" 2>&1 < /dev/null & pid=$!
+            sleep 10
             if ! kill -0 "$pid" 2>/dev/null; then echo "::error::the spider exited right after it started"; exit 1; fi
-            "$prog" -stop
+            timeout -k 2 30 "$prog" -stop || echo "::warning::-stop returned $?"
             for _ in $(seq 1 15); do
-              if ! kill -0 "$pid" 2>/dev/null; then echo "OK: started, ran, stopped"; exit 0; fi
+              if ! kill -0 "$pid" 2>/dev/null; then echo "OK: started, ran, stopped ($*)"; exit 0; fi
               sleep 1
             done
-            echo "::error::-stop did not end the spider"; kill "$pid" 2>/dev/null; exit 1
-          ' _ "$prog"
+            echo "::error::-stop did not end the spider"; exit 1
+          ' _ "$prog" "$@"
+          rc=$?
+          if [ "$rc" -ne 0 ]; then
+            echo "==== smoke test failed (exit code $rc) ===="
+            echo "---- what the spider printed ----";  cat "$SMOKE_LOG"
+            echo "---- processes ----";               ps -eo pid,ppid,stat,etime,pcpu,cmd | grep -i spidereko | grep -v grep || true
+          fi
+          pkill -9 -x spidereko 2>/dev/null || true  # never leave a spider behind
+          exit "$rc"
           EOF
           chmod +x build/smoke.sh
-
-          # smoke-web.sh <program>: the same, but with the web mode on and a text, so the weaving code runs too
-          cat > build/smoke-web.sh <<'EOF'
-          #!/usr/bin/env bash
-          prog="$1"
-          export HOME="$(mktemp -d)"
-          xvfb-run -a bash -c '
-            prog="$1"
-            "$prog" -web -webtext "Hello spider" -idle 0.5 & pid=$!
-            sleep 10
-            if ! kill -0 "$pid" 2>/dev/null; then echo "::error::the spider exited while weaving"; exit 1; fi
-            "$prog" -stop
-            for _ in $(seq 1 15); do
-              if ! kill -0 "$pid" 2>/dev/null; then echo "OK: wove a web, stopped"; exit 0; fi
-              sleep 1
-            done
-            echo "::error::-stop did not end the spider"; kill "$pid" 2>/dev/null; exit 1
-          ' _ "$prog"
-          EOF
-          chmod +x build/smoke-web.sh
 
       # ---- portable app ---------------------------------------------------------------------
       - name: Build AppImage (portable)
@@ -366,10 +358,26 @@ jobs:
           ARCH=x86_64 build/appimagetool -n "$appdir" "dist/spidereko-advance-${VERSION}-x86_64.AppImage"
           ls -lh dist
 
-      - name: Test AppImage
+      - name: Look inside the AppImage
+        timeout-minutes: 5
         run: |
-          build/smoke.sh "$PWD/dist/spidereko-advance-${VERSION}-x86_64.AppImage"
-          build/smoke-web.sh "$PWD/dist/spidereko-advance-${VERSION}-x86_64.AppImage"
+          set -euo pipefail
+          img="$GITHUB_WORKSPACE/dist/spidereko-advance-${VERSION}-x86_64.AppImage"
+          cd "$(mktemp -d)"
+          timeout 120 "$img" --appimage-extract > /dev/null
+          du -sh squashfs-root
+          ls squashfs-root/usr/lib | head -50
+          if ldd squashfs-root/usr/bin/spidereko | grep "not found"; then
+            echo "::error::the AppImage is missing libraries (listed above)"; exit 1
+          fi
+
+      - name: Test AppImage
+        timeout-minutes: 8
+        run: |
+          set -euo pipefail
+          img="$PWD/dist/spidereko-advance-${VERSION}-x86_64.AppImage"
+          build/smoke.sh "$img"
+          build/smoke.sh "$img" -web -webtext "Hello spider" -idle 0.5
 
       # ---- deb ------------------------------------------------------------------------------
       - name: Build .deb
@@ -418,12 +426,13 @@ jobs:
           dpkg-deb --info dist/spidereko-advance_*.deb
 
       - name: Test .deb
+        timeout-minutes: 8
         run: |
           set -euo pipefail
           sudo apt-get install -y ./dist/spidereko-advance_*.deb
           dpkg -L spidereko-advance
           build/smoke.sh spidereko
-          build/smoke-web.sh spidereko
+          build/smoke.sh spidereko -web -webtext "Hello spider" -idle 0.5
           sudo apt-get remove -y spidereko-advance
 
       - uses: actions/upload-artifact@v7
