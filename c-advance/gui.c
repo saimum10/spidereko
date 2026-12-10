@@ -343,7 +343,8 @@ static void web_update(int64_t now)       /* once per tick: build / draw / fade 
     } else if (web_live && !web_fading) {  /* the spider has left its web */
         sim.web = NULL;
         if (!web_kept) {
-            if (g_cfg.keepweb) { web_kept = 1; web_kept_t0 = now; }
+            int finished = web.total > 0 && web_cur_d >= web.total;       /* a half-woven web never stays */
+            if (g_cfg.keepweb && finished) { web_kept = 1; web_kept_t0 = now; }
             else web_fade_start(now);
         }
     }
@@ -646,6 +647,7 @@ static void tick(int64_t now)
     if (real < 0) real = 0;
     last_tick_ms = now;
 
+    sim.web_blocked = web_kept || web_fading;            /* a kept (finished) web is still there / fading: no new web yet */
     cplx look = (g_cfg.tofocus && focus_ok) ? focus_target : pointer_pos();
     cplx target = keep_on_screen(sim_anchor_for(&sim, look), look);
     int n = (int)ceil(real / 0.05);                  /* a slow tick is simulated in small steps: same behaviour */

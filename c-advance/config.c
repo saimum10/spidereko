@@ -17,12 +17,12 @@ const Cfg DEFAULTS = {
     .fg = "#16161c", .bg = "#9a9aae", .accent = "#1827e5",
     .fps = 30, .tofocus = 0, .shadow = 0, .hidefs = 1, .web = 0, .webtext = "",
     .websize = 1.0, .webtextsize = 1.0, .sway = 1, .keepweb = 0, .webspeed = 0.5, .webthick = 0.3, .webdew = 0.0,
-    .keeptime = 60.0,
+    .keeptime = 60.0, .dark = 1,
 };
 
 const char *const KEY_NAME[K_COUNT] = {
     "enabled", "speed", "idle", "size", "lift", "fg", "bg", "accent", "fps", "tofocus", "shadow", "hidefs",
-    "web", "webtext", "websize", "webtextsize", "sway", "keepweb", "webspeed", "webthick", "webdew", "keeptime",
+    "web", "webtext", "websize", "webtextsize", "sway", "keepweb", "webspeed", "webthick", "webdew", "keeptime", "darkmode",
 };
 
 static const double LIMITS[K_COUNT][2] = {
@@ -35,7 +35,7 @@ static const double LIMITS[K_COUNT][2] = {
 int key_kind(int key)
 {
     switch (key) {
-    case K_ENABLED: case K_TOFOCUS: case K_SHADOW: case K_HIDEFS: case K_WEB: case K_SWAY: case K_KEEPWEB: return KIND_BOOL;
+    case K_ENABLED: case K_TOFOCUS: case K_SHADOW: case K_HIDEFS: case K_WEB: case K_SWAY: case K_KEEPWEB: case K_DARK: return KIND_BOOL;
     case K_FG: case K_BG: case K_ACCENT: return KIND_COLOR;
     case K_WEBTEXT: return KIND_TEXT;
     default: return KIND_NUM;
@@ -63,6 +63,7 @@ double cfg_get_num(const Cfg *c, int key)
     case K_WEB: return c->web;
     case K_SWAY: return c->sway;
     case K_KEEPWEB: return c->keepweb;
+    case K_DARK: return c->dark;
     case K_WEBSIZE: return c->websize;
     case K_WEBTEXTSIZE: return c->webtextsize;
     case K_WEBSPEED: return c->webspeed;
@@ -93,6 +94,7 @@ int cfg_set_num(Cfg *c, int key, double v, char *err, size_t en)
         else if (key == K_WEB) c->web = b;
         else if (key == K_SWAY) c->sway = b;
         else if (key == K_KEEPWEB) c->keepweb = b;
+        else if (key == K_DARK) c->dark = b;
         else c->shadow = b;
         return 0;
     }
@@ -389,10 +391,10 @@ int cfg_save(const Cfg *c)
             "{\n"
             "  \"enabled\": %s,\n  \"speed\": %s,\n  \"idle\": %s,\n  \"size\": %s,\n  \"lift\": %s,\n"
             "  \"fg\": \"%s\",\n  \"bg\": \"%s\",\n  \"accent\": \"%s\",\n  \"fps\": %d,\n"
-            "  \"tofocus\": %s,\n  \"shadow\": %s,\n  \"hidefs\": %s,\n  \"web\": %s,\n  \"webtext\": \"%s\",\n  \"websize\": %s,\n  \"webtextsize\": %s,\n  \"sway\": %s,\n  \"keepweb\": %s,\n  \"webspeed\": %s,\n  \"webthick\": %s,\n  \"webdew\": %s,\n  \"keeptime\": %s\n}\n",
+            "  \"tofocus\": %s,\n  \"shadow\": %s,\n  \"hidefs\": %s,\n  \"web\": %s,\n  \"webtext\": \"%s\",\n  \"websize\": %s,\n  \"webtextsize\": %s,\n  \"sway\": %s,\n  \"keepweb\": %s,\n  \"webspeed\": %s,\n  \"webthick\": %s,\n  \"webdew\": %s,\n  \"keeptime\": %s,\n  \"darkmode\": %s\n}\n",
             c->enabled ? "true" : "false", a, b, d, e, c->fg, c->bg, c->accent, c->fps,
             c->tofocus ? "true" : "false", c->shadow ? "true" : "false", c->hidefs ? "true" : "false",
-            c->web ? "true" : "false", esc, ws, wts, c->sway ? "true" : "false", c->keepweb ? "true" : "false", wsp, wth, wdw, kt);
+            c->web ? "true" : "false", esc, ws, wts, c->sway ? "true" : "false", c->keepweb ? "true" : "false", wsp, wth, wdw, kt, c->dark ? "true" : "false");
     int bad = ferror(f);
     if (fclose(f)) bad = 1;
     if (bad || rename(tmp, path)) {                         /* atomic: a reader never sees half a file */

@@ -199,6 +199,16 @@ static void web_step(Sim *s, double dt, cplx look)
     walk_legs(s, dt, speed);
 }
 
+static void start_web(Sim *s)                          /* gui.c builds the web right away (sim.web = NULL) */
+{
+    s->state = WEB;
+    s->web = NULL;
+    s->web_d = 0;
+    s->web_hang = 0;
+    s->web_sleep = 0;
+    s->web_origin = s->pos;
+}
+
 void sim_step(Sim *s, double dt, cplx target, cplx look)
 {
     const Cfg *cfg = s->cfg;
@@ -211,6 +221,8 @@ void sim_step(Sim *s, double dt, cplx target, cplx look)
         s->idle_t = 0;
         s->web_sleep = 0;
     }
+    if (s->state == SLEEP && cfg->web && !s->web_blocked)   /* the kept web is gone: weave a new one where it sleeps */
+        start_web(s);
     if (s->state == WEB) {
         web_step(s, dt, look);
         return;
@@ -243,13 +255,8 @@ void sim_step(Sim *s, double dt, cplx target, cplx look)
             s->idle_t += dt;
             if (s->idle_t >= cfg->idle) {
                 s->anchor = target;
-                if (cfg->web) {                       /* ADVANCE: weave a web first (it sleeps in it afterwards) */
-                    s->state = WEB;
-                    s->web = NULL;                    /* gui.c builds it right away */
-                    s->web_d = 0;
-                    s->web_hang = 0;
-                    s->web_sleep = 0;
-                    s->web_origin = s->pos;
+                if (cfg->web && !s->web_blocked) {    /* ADVANCE: weave a web first (it sleeps in it afterwards) */
+                    start_web(s);                     /* (not while a finished web is still kept: it just sleeps then) */
                 } else {
                     s->state = SLEEP;
                 }

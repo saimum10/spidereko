@@ -13,10 +13,47 @@
 #include <time.h>
 
 /* ------------------------------------------------------------------ look */
-static const Rgba C_BG = {0.937, 0.937, 0.949, 1}, C_TEXT = {0.11, 0.11, 0.13, 1},
-                  C_TRACK = {0.77, 0.77, 0.80, 1}, C_FILL = {0.36, 0.43, 0.78, 1},
-                  C_BTN = {0.86, 0.86, 0.89, 1}, C_EDGE = {0.62, 0.62, 0.68, 1},
-                  C_RED = {0.75, 0.10, 0.10, 1}, C_WHITE = {1, 1, 1, 1};
+/* The colours are variables: theme_set() switches them between the light and the dark theme (K_DARK). C_FIELD is the
+ * background of text fields, drop-downs and unticked checkboxes; C_WHITE stays white (tick marks, slider knobs, selected text). */
+static Rgba C_BG, C_TEXT, C_TRACK, C_FILL, C_BTN, C_EDGE, C_RED, C_FIELD;
+static const Rgba C_WHITE = {1, 1, 1, 1};
+
+static void theme_set(int dark)
+{
+    if (dark) {
+        C_BG    = (Rgba){0.130, 0.130, 0.150, 1};
+        C_TEXT  = (Rgba){0.900, 0.900, 0.930, 1};
+        C_TRACK = (Rgba){0.300, 0.300, 0.350, 1};
+        C_FILL  = (Rgba){0.400, 0.500, 0.880, 1};
+        C_BTN   = (Rgba){0.240, 0.240, 0.280, 1};
+        C_EDGE  = (Rgba){0.500, 0.500, 0.580, 1};
+        C_RED   = (Rgba){0.950, 0.400, 0.400, 1};
+        C_FIELD = (Rgba){0.090, 0.090, 0.110, 1};
+    } else {
+        C_BG    = (Rgba){0.937, 0.937, 0.949, 1};
+        C_TEXT  = (Rgba){0.110, 0.110, 0.130, 1};
+        C_TRACK = (Rgba){0.770, 0.770, 0.800, 1};
+        C_FILL  = (Rgba){0.360, 0.430, 0.780, 1};
+        C_BTN   = (Rgba){0.860, 0.860, 0.890, 1};
+        C_EDGE  = (Rgba){0.620, 0.620, 0.680, 1};
+        C_RED   = (Rgba){0.750, 0.100, 0.100, 1};
+        C_FIELD = (Rgba){1, 1, 1, 1};
+    }
+}
+
+/* the window background (seen for a moment before the first drawing): the theme's colour, not white */
+static unsigned long bg_pixel(void)
+{
+    theme_set(g_cfg.dark);
+    XColor xc;
+    memset(&xc, 0, sizeof xc);
+    xc.red = (unsigned short)(C_BG.r * 65535);
+    xc.green = (unsigned short)(C_BG.g * 65535);
+    xc.blue = (unsigned short)(C_BG.b * 65535);
+    xc.flags = DoRed | DoGreen | DoBlue;
+    if (XAllocColor(g_dpy, DefaultColormap(g_dpy, g_scr), &xc)) return xc.pixel;
+    return WhitePixel(g_dpy, g_scr);
+}
 
 static void col(cairo_t *cr, Rgba c) { cairo_set_source_rgba(cr, c.r, c.g, c.b, c.a); }
 
@@ -108,7 +145,7 @@ static void win_open(Win *w, int width, int height, const char *title)
     w->h = height;
     XSetWindowAttributes a;
     memset(&a, 0, sizeof a);
-    a.background_pixel = WhitePixel(g_dpy, g_scr);
+    a.background_pixel = bg_pixel();
     a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask;
     w->win = XCreateWindow(g_dpy, g_root, mx + (mw - width) / 2, my + (mh - height) / 2, width, height, 0,
                            CopyFromParent, InputOutput, CopyFromParent, CWBackPixel | CWEventMask, &a);
@@ -201,7 +238,8 @@ static int sw_layout(void)
     nwd = 0;
     int y = 14;
     if (app_wayland()) y += 28;                                  /* room for the Wayland banner */
-    wd_add(WK_CHECK, K_ENABLED, 16, y, SW_W - 32, 24, "Spider on");
+    wd_add(WK_CHECK, K_ENABLED, 16, y, 300, 24, "Spider on");
+    wd_add(WK_CHECK, K_DARK, SW_W - 16 - 130, y, 130, 24, "Dark mode");
     y += 38;
     for (int i = 0; i < NSL; i++) {
         if (SL[i].key == K_WEBSIZE || SL[i].key == K_WEBTEXTSIZE || SL[i].key == K_WEBSPEED || SL[i].key == K_WEBTHICK || SL[i].key == K_WEBDEW) continue;
@@ -266,6 +304,7 @@ static double lightness(Rgba c)
 static void sw_draw(void)
 {
     if (!SW.win) return;
+    theme_set(g_cfg.dark);
     cairo_t *cr = cairo_create(SW.img);
     col(cr, C_BG);
     cairo_paint(cr);
@@ -281,7 +320,7 @@ static void sw_draw(void)
         case WK_CHECK: {
             int on = cfg_get_num(&g_cfg, d->key) != 0;
             rrect(cr, d->x, d->y + 4, 16, 16, 3);
-            col(cr, on ? C_FILL : C_WHITE);
+            col(cr, on ? C_FILL : C_FIELD);
             cairo_fill_preserve(cr);
             col(cr, C_EDGE);
             cairo_set_line_width(cr, 1);
@@ -346,7 +385,7 @@ static void sw_draw(void)
             *so = 0;
             const char *t = shown;
             rrect(cr, d->x, d->y, d->w, d->h, 5);
-            col(cr, C_WHITE);
+            col(cr, C_FIELD);
             cairo_fill_preserve(cr);
             col(cr, sw_focus ? C_FILL : C_EDGE);
             cairo_set_line_width(cr, sw_focus ? 2 : 1);
@@ -385,7 +424,7 @@ static void sw_draw(void)
             int on = cfg_get_num(&g_cfg, K_KEEPWEB) != 0;       /* disabled (greyed out) while "Keep the web" is off */
             keep_label(cfg_get_num(&g_cfg, d->key), buf, sizeof buf);
             rrect(cr, d->x, d->y, d->w, d->h, 5);
-            col(cr, on ? C_WHITE : C_BG);
+            col(cr, on ? C_FIELD : C_BG);
             cairo_fill_preserve(cr);
             col(cr, C_EDGE);
             cairo_set_line_width(cr, 1);
@@ -406,7 +445,7 @@ static void sw_draw(void)
         double cur = cfg_get_num(&g_cfg, dw->key);
         int ly = dw->y + dw->h + 2;
         rrect(cr, dw->x, ly, dw->w, NKEEP * DD_ITEM_H + 4, 5);
-        col(cr, C_WHITE);
+        col(cr, C_FIELD);
         cairo_fill_preserve(cr);
         col(cr, C_EDGE);
         cairo_set_line_width(cr, 1);
@@ -750,6 +789,7 @@ static const int CD_OK[4] = {140, 256, 88, 30}, CD_CANCEL[4] = {236, 256, 88, 30
 static void cd_draw(void)
 {
     if (!CD.w.win) return;
+    theme_set(g_cfg.dark);
     cd_build_images();
     cairo_t *cr = cairo_create(CD.w.img);
     col(cr, C_BG);
@@ -795,7 +835,7 @@ static void cd_draw(void)
 
     text(cr, 16, 245, "Hex", 13, 0, C_TEXT, AL_LEFT);
     rrect(cr, CD_HEX[0], CD_HEX[1], CD_HEX[2], CD_HEX[3], 4);
-    col(cr, C_WHITE);
+    col(cr, C_FIELD);
     cairo_fill_preserve(cr);
     col(cr, CD.valid ? C_EDGE : C_RED);
     cairo_set_line_width(cr, 1.2);
@@ -927,6 +967,7 @@ static int64_t mono_ms(void)
 static void mn_draw(void)
 {
     if (!MN.win) return;
+    theme_set(g_cfg.dark);
     cairo_t *cr = cairo_create(MN.img);
     col(cr, C_BG);
     cairo_paint(cr);
@@ -983,7 +1024,7 @@ void ui_menu_open(int xr, int yr)
     XSetWindowAttributes a;
     memset(&a, 0, sizeof a);
     a.override_redirect = True;
-    a.background_pixel = WhitePixel(g_dpy, g_scr);
+    a.background_pixel = bg_pixel();
     a.event_mask = ExposureMask | ButtonPressMask | ButtonReleaseMask | PointerMotionMask | KeyPressMask;
     MN.win = XCreateWindow(g_dpy, g_root, x, y, MN.w, MN.h, 0, CopyFromParent, InputOutput, CopyFromParent,
                            CWOverrideRedirect | CWBackPixel | CWEventMask, &a);

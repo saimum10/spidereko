@@ -18,7 +18,7 @@ typedef double complex cplx;
 
 /* ------------------------------------------------------------------ settings */
 enum { K_ENABLED, K_SPEED, K_IDLE, K_SIZE, K_LIFT, K_FG, K_BG, K_ACCENT,
-       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_WEBSPEED, K_WEBTHICK, K_WEBDEW, K_KEEPTIME, K_COUNT };
+       K_FPS, K_TOFOCUS, K_SHADOW, K_HIDEFS, K_WEB, K_WEBTEXT, K_WEBSIZE, K_WEBTEXTSIZE, K_SWAY, K_KEEPWEB, K_WEBSPEED, K_WEBTHICK, K_WEBDEW, K_KEEPTIME, K_DARK, K_COUNT };
 enum { KIND_BOOL, KIND_NUM, KIND_COLOR, KIND_TEXT };
 
 typedef struct {
@@ -38,6 +38,7 @@ typedef struct {
     double webspeed;                 /* ADVANCE: how fast the spider weaves (1 = normal, 2 = twice as fast, 0.5 = half as fast) */
     double webthick;                 /* ADVANCE: thickness of the web's thread (0.3 = the thin default, 1 = thick, 0.05 = hair-thin, 2 = twice as thick as 1) */
     double webdew;                   /* ADVANCE: how many dew drops sparkle on the web (0 = none, the default) */
+    int dark;                        /* the settings window, colour picker and tray menu use the dark theme */
 } Cfg;
 
 typedef struct { double r, g, b, a; } Rgba;
@@ -120,6 +121,7 @@ typedef struct {
     double web_hang;                 /* seconds it has hung at the end of the finished web, awake */
     int    web_sleep;                /* 1 = it has fallen asleep hanging in its web (state is still WEB, the web stays) */
     cplx web_origin;                 /* where the spider hangs */
+    int    web_blocked;              /* gui.c: a finished web is being kept (or fades) - no new web until it is gone (the spider just sleeps) */
     double u, L1, L2, rest_radius, max_reach, arrive_r, turn_min, look_min, sit_dist;
     int window_size;
 } Sim;
